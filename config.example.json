@@ -1,0 +1,43 @@
+{
+  "sites": [
+    {
+      "type": "sub2api",
+      "name": "星驰API公益站",
+      "base_url": "https://api.xingchiapi.com",
+      "lottery": false,
+      "blind_box": false,
+      "accounts": [
+        {
+          "email": "your-email@example.com",
+          "password": "your-password",
+          "refresh_token": "（推荐）浏览器登录后抓取，见 README「获取 Token」一节",
+          "access_token": "（可选）localStorage 里的 auth_token，有效期较短"
+        }
+      ]
+    },
+    {
+      "type": "newapi",
+      "name": "new-api 系站点示例（实验性）",
+      "base_url": "https://example-newapi-site.com",
+      "checkin_path": "/api/user/check_in",
+      "accounts": [
+        {
+          "username": "your-username",
+          "password": "your-password"
+        }
+      ]
+    }
+  ],
+  "notify": {
+    "wecom_webhooks": [
+      "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=替换成你的机器人key"
+    ],
+    "qinglong_notify": true,
+    "notify_on_success": true,
+    "notify_on_failure": true
+  },
+  "request": {
+    "timeout": 30,
+    "retries": 2
+  }
+}

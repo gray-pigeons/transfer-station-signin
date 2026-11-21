@@ -1,0 +1,458 @@
+﻿# -*- coding: utf-8 -*-
+"""本地自测用的模拟站点（无需真实账号即可跑通全流程）。
+
+- ``Sub2ApiMock``: sub2api 面板核心接口；
+- ``NewApiMock``: new-api 家族常用接口（session cookie + new-api-user 请求头）。
+"""
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class _NoReuseHTTPServer(HTTPServer):
+    """禁止端口复用：避免 Windows 下 SO_REUSEADDR 造成前后两个 mock 串台。"""
+
+    allow_reuse_address = False
+
+
+class Sub2ApiMock(object):
+    """实现 sub2api 面板核心接口的最小模拟站点。
+
+    - 登录在 captcha 关闭时可用密码；
+    - /auth/refresh 会像真实站点一样轮换 refresh_token（旧值立即失效）；
+    - /user/checkin 支持「查询状态 + 领取 + 已领取提示」。
+    """
+
+    def __init__(self):
+        self.email = "tester@example.com"
+        self.password = "pass-123456"
+        self.access_token = ""
+        self.refresh_token = "srt-initial-refresh-token"
+        self.claimed = False
+        self.balance_value = 12.5
+        self.turnstile_enabled = False
+        self.prize_amount = 0.3
+        self.checkin_amount = 0.3
+        self.total_count = 4
+        self.total_amount = 1.2
+        self._counter = 0
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="127.0.0.1", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://{0}:{1}".format(
+            self._server.server_address[0], self._server.server_address[1]
+        )
+        return self.base_url
+
+    def stop(self):
+        # 说明: Windows 下 OS 可能把刚释放的端口再分配给下一个 mock，而旧监听 socket 可能仍未完全释放，
+        # 造成请求串台(打到上一个测试的 mock)。测试是短生命周期进程，这里选择不真正关闭服务器:
+        # 端口保持占用不会被复用，daemon 线程随进程退出自动清理，测试因此稳定确定。
+        pass
+
+    def _rotate(self):
+        self._counter += 1
+        self.access_token = "mock-access-{0}".format(self._counter)
+        self.refresh_token = "mock-refresh-{0}".format(self._counter)
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keep-alive，避免连接频繁重建造成偶发 RST 竞态
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _read_json(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    return json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    return {}
+
+            def _authed(self):
+                auth = self.headers.get("Authorization", "")
+                return bool(mock.access_token) and auth == "Bearer " + mock.access_token
+
+            def _unauthorized(self):
+                self._send(
+                    401,
+                    {"code": "UNAUTHORIZED", "message": "Authorization header is required"},
+                )
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/api/v1/settings/public":
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "site_name": "Mock 公益站",
+                                "turnstile_enabled": mock.turnstile_enabled,
+                                "tencent_captcha_enabled": False,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/user/profile":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "id": 1,
+                                "email": mock.email,
+                                "balance": mock.balance_value,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/user/checkin":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "claimed": mock.claimed,
+                                "available": not mock.claimed,
+                                "amount": mock.checkin_amount,
+                                "total_count": mock.total_count + (1 if mock.claimed else 0),
+                                "total_amount": mock.total_amount + (mock.checkin_amount if mock.claimed else 0),
+                                "reset_at": "2026-11-22T00:00:00+08:00",
+                            },
+                        },
+                    )
+                elif path == "/api/v1/lottery":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "available_tickets": 1,
+                                "available_blind_boxes": 1,
+                                "draws_today": 0,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/lottery/blind-box":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {"available_blind_boxes": 1},
+                        },
+                    )
+                else:
+                    self._send(404, {"code": 404, "message": "404 page not found"})
+
+            def do_POST(self):
+                path = self.path.split("?")[0]
+                # Always read the request body first: under HTTP/1.1 keep-alive, not reading the body would leave it in the stream,
+                # causing the next request line to be concatenated with leftover characters (e.g. `{}GET`) and return 501
+                body = self._read_json()
+                if path == "/api/v1/auth/login":
+                    if (
+                        body.get("email") == mock.email
+                        and body.get("password") == mock.password
+                    ):
+                        mock._rotate()
+                        self._send(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "success",
+                                "data": {
+                                    "access_token": mock.access_token,
+                                    "refresh_token": mock.refresh_token,
+                                    "expires_in": 3600,
+                                    "token_type": "Bearer",
+                                    "user": {"id": 1, "email": mock.email},
+                                },
+                            },
+                        )
+                    else:
+                        self._send(
+                            401,
+                            {
+                                "code": 401,
+                                "message": "邮箱或密码错误",
+                                "reason": "INVALID_CREDENTIALS",
+                            },
+                        )
+                elif path == "/api/v1/auth/refresh":
+                    if body.get("refresh_token") == mock.refresh_token:
+                        mock._rotate()
+                        self._send(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "success",
+                                "data": {
+                                    "access_token": mock.access_token,
+                                    "refresh_token": mock.refresh_token,
+                                    "expires_in": 3600,
+                                    "token_type": "Bearer",
+                                },
+                            },
+                        )
+                    else:
+                        self._send(
+                            401,
+                            {
+                                "code": 401,
+                                "message": "invalid refresh token",
+                                "reason": "REFRESH_TOKEN_INVALID",
+                            },
+                        )
+                elif path == "/api/v1/user/checkin":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    if mock.claimed:
+                        self._send(
+                            400,
+                            {
+                                "code": 400,
+                                "message": "今日已签到",
+                                "reason": "CHECKIN_ALREADY_CLAIMED",
+                            },
+                        )
+                    else:
+                        mock.claimed = True
+                        self._send(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "success",
+                                "data": {
+                                    "amount": mock.checkin_amount,
+                                    "status": {
+                                        "claimed": True,
+                                        "total_count": mock.total_count + 1,
+                                        "total_amount": mock.total_amount
+                                        + mock.checkin_amount,
+                                    },
+                                },
+                            },
+                        )
+                elif path == "/api/v1/lottery/draw":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "prize_kind": "balance",
+                                "prize_amount": 0.5,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/lottery/blind-box/open":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {"prize_kind": "blind_box"},
+                        },
+                    )
+                else:
+                    self._send(404, {"code": 404, "message": "404 page not found"})
+
+        return Handler
+
+
+class NewApiMock(object):
+    """new-api 家族最小模拟站点。
+
+    - POST /api/user/login → {"success": true, "data": {"id": ..}} + session cookie；
+    - 用户接口要求 ``new-api-user: <id>`` 请求头与 cookie 同源；
+    - POST /api/user/check_in → 签到/已签到；GET /api/user/self → quota 余额。
+    """
+
+    def __init__(self):
+        self.username = "newapi-user"
+        self.password = "np-pass-123"
+        self.user_id = 7
+        self.session_value = "sess-abc-123"
+        self.claimed = False
+        self.quota = 6250000  # / 500000 = $12.50
+        self.checkin_quota = 150000  # $0.30
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="127.0.0.1", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://{0}:{1}".format(
+            self._server.server_address[0], self._server.server_address[1]
+        )
+        return self.base_url
+
+    def stop(self):
+        # 说明: Windows 下 OS 可能把刚释放的端口再分配给下一个 mock，而旧监听 socket 可能仍未完全释放，
+        # 造成请求串台(打到上一个测试的 mock)。测试是短生命周期进程，这里选择不真正关闭服务器:
+        # 端口保持占用不会被复用，daemon 线程随进程退出自动清理，测试因此稳定确定。
+        pass
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keep-alive，避免连接频繁重建造成偶发 RST 竞态
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, payload, set_cookie=None):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                if set_cookie:
+                    self.send_header("Set-Cookie", set_cookie)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _read_json(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    return json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    return {}
+
+            def _authed(self):
+                cookie = self.headers.get("Cookie") or ""
+                header = self.headers.get("new-api-user") or ""
+                return (
+                    "session=" + mock.session_value in cookie
+                    and header == str(mock.user_id)
+                )
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/api/user/self":
+                    if not self._authed():
+                        self._send(
+                            200,
+                            {"success": False, "message": "无权进行此操作，未登录"},
+                        )
+                        return
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "message": "",
+                            "data": {
+                                "id": mock.user_id,
+                                "username": mock.username,
+                                "quota": mock.quota,
+                            },
+                        },
+                    )
+                else:
+                    self._send(200, {"success": False, "message": "未知接口"})
+
+            def do_POST(self):
+                path = self.path.split("?")[0]
+                # 先读掉请求体（keep-alive 下未读的 body 会残留在流里，
+                # 使下一个请求行被拼上脏字节如 `{}GET` 而返回 501）
+                body = self._read_json()
+                if path == "/api/user/login":
+                    if (
+                        body.get("username") == mock.username
+                        and body.get("password") == mock.password
+                    ):
+                        self._send(
+                            200,
+                            {
+                                "success": True,
+                                "message": "",
+                                "data": {
+                                    "id": mock.user_id,
+                                    "username": mock.username,
+                                    "quota": mock.quota,
+                                },
+                            },
+                            set_cookie="session={0}; Path=/".format(
+                                mock.session_value
+                            ),
+                        )
+                    else:
+                        self._send(
+                            200,
+                            {"success": False, "message": "用户名或密码错误"},
+                        )
+                elif path == "/api/user/check_in":
+                    if not self._authed():
+                        self._send(
+                            200,
+                            {"success": False, "message": "无权进行此操作，未登录"},
+                        )
+                        return
+                    if mock.claimed:
+                        self._send(
+                            200,
+                            {"success": False, "message": "今日已签到，请勿重复操作"},
+                        )
+                    else:
+                        mock.claimed = True
+                        mock.quota += mock.checkin_quota
+                        self._send(
+                            200,
+                            {
+                                "success": True,
+                                "message": "签到成功",
+                                "data": {"reward": mock.checkin_quota},
+                            },
+                        )
+                else:
+                    self._send(200, {"success": False, "message": "未知接口"})
+
+        return Handler
+
+
+
+

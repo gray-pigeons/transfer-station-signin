@@ -1,0 +1,171 @@
+﻿# transfer-station-signin
+
+AI 公益站 / 中转站**自动登录与每日签到**脚本（Python 3，支持青龙面板）。
+
+目标是把你每天手动去各个 AI API 公益站点的「签到领额度」变成无人值守的定时任务：
+脚本自动登录 → 签到 → （可选）抽奖/开盲盒 → 汇总余额变化 → 推送通知到企业微信或青龙面板。
+
+## 支持的站点类型
+
+| type | 平台家族 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `sub2api` | sub2api 系（含各公益站定制分支） | ✅ 已验证 | **星驰API公益站**（api.xingchiapi.com）即此家族，已逐一核对接口并实测 |
+| `newapi` | new-api / Veloera / one-api 系 | 🧪 实验性 | 该家族站点众多，首次使用请先 `--dry-run` 验证 |
+
+> 每个适配器可服务任意多个同家族站点（改 `base_url` 即可）。
+> 新增其它家族的站点只需实现一个新的适配器类，见 [docs/add-new-site.md](docs/add-new-site.md)。
+
+## 重要：关于登录方式（先读这里）
+
+sub2api 系站点的登录接口在服务端校验人机验证（Cloudflare Turnstile 等）。
+**星驰API公益站已开启 Turnstile**，因此纯账号密码的自动登录会被拒绝（实测返回
+`turnstile verification failed`）。本项目对 sub2api 适配器提供三种鉴权模式，按以下优先级自动择优：
+
+| 模式 | 配置字段 | 适用 | 特点 |
+| --- | --- | --- | --- |
+| **refresh_token**（推荐） | `refresh_token` | 开启验证码的站点 | 手动登录一次抓取；脚本每次运行自动续期并**轮换保存**新 token，长期免维护 |
+| access_token | `access_token` | 同上（备用） | 浏览器 localStorage 的 `auth_token`；有效期较短，且可能绑定 IP/UA 会话指纹，跨设备可能失效 |
+| 账号密码 | `email` + `password` | 未开启验证码的站点 | 全自动，无需任何 token；站点开了验证码会得到明确报错引导 |
+
+### 获取 Token（一次性的手动操作）
+
+1. 用浏览器正常登录站点（如 https://api.xingchiapi.com/login）。
+2. **取 access_token**：F12 → Application（应用）→ Local Storage → 站点域名 → 键 `auth_token`，复制其值。
+3. **取 refresh_token（推荐）**：F12 → Network（网络）→ 勾选 Preserve log → **重新登录一次** → 在请求列表中找到 `login` 请求 → Response（响应）→ 复制 `data.refresh_token`。
+4. 把值填进 `config.json`（本地）或青龙环境变量 `TSS_CONFIG_JSON`（面板）。
+
+注意：
+
+- refresh token 每次续期都会轮换（旧值立即失效），脚本会自动把新值写入脚本目录的 `state.json`（已被 .gitignore 排除，**请勿提交**）；只要定时任务的运行间隔小于站点的 refresh token 有效期（通常按天计，请保持至少每 1~3 天跑一次），即可一直免维护。
+- 如果你清空了 `state.json`、换了运行机器，或在浏览器里重新登录导致 token 家族失效，就重新抓一次 refresh_token。
+- 报 `TOKEN_EXPIRED` / `REFRESH_TOKEN_INVALID` 时，重新执行上面第 3 步即可。
+
+## 快速开始（本地）
+
+```bash
+git clone https://github.com/gray-pigeons/transfer-station-signin.git
+cd transfer-station-signin
+pip3 install -r requirements.txt
+
+# 1. 复制示例配置并填入你的账号
+cp config.example.json config.json
+
+# 2. 先用 dry-run 验证登录（不会真的签到）
+python3 main.py --dry-run
+
+# 3. 正式执行
+python3 main.py
+```
+
+## 配置说明
+
+配置文件结构（`config.example.json` 有完整示例）：
+
+| 位置 | 字段 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` |
+| | `name` |  | 显示名称（默认取 type） |
+| | `base_url` | ✅ | 站点根地址，如 `https://api.xingchiapi.com` |
+| | `enabled` |  | `false` 时跳过该站点 |
+| | `lottery` |  | sub2api：签到后自动抽奖（默认 false） |
+| | `blind_box` |  | sub2api：自动开盲盒（默认 false） |
+| | `*_path` |  | 接口路径覆盖（站点改版时无需改代码，如 `checkin_path`、`login_path`） |
+| `sites[].accounts[]` | `email` / `username` | ✅* | 账号（sub2api 用 email；newapi 用 username） |
+| | `password` | ✅* | 密码（无验证码站点可用） |
+| | `refresh_token` | ✅* | sub2api 推荐，见上文「获取 Token」 |
+| | `access_token` | ✅* | sub2api 备用 |
+| `notify` | `wecom_webhooks` |  | 企业微信群机器人 webhook 地址数组（也可用旧字段 `wecom_webhook` 单个） |
+| | `qinglong_notify` |  | 是否走青龙面板通知，默认 `true`（仅在青龙环境生效） |
+| | `notify_on_success` / `notify_on_failure` |  | 是否在全部成功/存在失败时推送，默认都 `true` |
+| `request` | `timeout` / `retries` |  | 请求超时（秒）与网络错误重试次数，默认 30 / 2 |
+
+\* `email+password` 与 `refresh_token` / `access_token` 至少配置其一。
+
+### 环境变量
+
+| 变量 | 说明 |
+| --- | --- |
+| `TSS_CONFIG_JSON` | 完整配置 JSON 字符串（**青龙面板推荐方式**） |
+| `TSS_CONFIG` | 配置文件路径 |
+| `TSS_STATE` | token 状态文件路径（默认脚本目录 `state.json`） |
+| `TSS_LOG` | 日志级别（默认 INFO，调试用 DEBUG） |
+
+## 青龙面板部署
+
+1. **安装依赖**：面板「依赖管理」→ Python3 → 添加 `requests`。
+2. **拉取仓库**（私有仓库需在链接里嵌 token，见下）：
+   - 订阅管理 → 创建订阅，链接填 `https://github.com/gray-pigeons/transfer-station-signin.git`，分支 `main`，定时随意（如 `0 8 * * *` 每天早上拉一次更新）。
+   - 私有仓库写法：`https://<你的GitHub token>@github.com/gray-pigeons/transfer-station-signin.git`（建议用只读该仓库的 fine-grained token，泄露风险可控；仓库转公开后可去掉 token）。
+3. **创建定时任务**：
+   - 若订阅时启用了「自动创建任务」，脚本头部的 cron 注释（默认每天 08:30）会被识别自动建任务；
+   - 也可手动新建：命令 `task transfer-station-signin/main.py`，定时规则如 `30 8 * * *`。
+4. **配置账号**（二选一）：
+   - **推荐**：面板「环境变量」新建 `TSS_CONFIG_JSON`，值为完整配置 JSON（与 `config.json` 内容一致，一行即可）；
+   - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）。
+5. **通知**：默认走青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配置你想要的渠道即可；同时也可以配置 `wecom_webhooks` 直推企业微信群机器人，两者互不冲突。
+6. **验证**：手动点一次任务的「运行」，查看日志。
+
+> 时区提示：签到按站点服务器时区（星驰为 Asia/Shanghai）每日重置；青龙容器默认时区若为 UTC，请把 cron 对应前移 8 小时（如 `30 0 * * *`）。
+
+## 消息推送示例
+
+成功时企业微信收到（markdown）：
+
+```
+## 公益站签到 1/1
+执行时间: 2026-11-21 08:30:12
+
+[星驰API公益站] te***@qq.com | 成功 | 签到成功，奖励 $0.30 | 余额 $12.50
+
+汇总: 1/1 个账号成功
+```
+
+## 新增站点适配器
+
+多站点扩展是本项目的核心设计：`BaseSite` 抽象 + 注册表，新增一个站点家族只需在
+`sites/` 下新增一个类并实现 `login()` / `checkin()`（可选覆写 `balance()` /
+`extra_actions()`），具体步骤与模板见 [docs/add-new-site.md](docs/add-new-site.md)。
+
+## 目录结构
+
+```
+transfer-station-signin/
+├── main.py                 # 入口（含青龙 cron 注释）
+├── config.example.json     # 配置示例
+├── core/
+│   ├── config.py           # 配置加载与校验（文件 / 环境变量）
+│   ├── runner.py            # 执行编排与汇总
+│   └── state.py             # token 轮换状态持久化（state.json）
+├── sites/
+│   ├── base.py              # 站点适配器基类（模板流程）
+│   ├── sub2api.py           # sub2api 系（星驰API公益站等）
+│   └── newapi.py            # new-api / Veloera 系（实验性）
+├── notifier/
+│   ├── wecom.py             # 企业微信群机器人 webhook
+│   └── qinglong.py          # 青龙面板 sendNotify 适配
+├── tests/
+│   ├── mock_server.py       # 本地 mock 站点
+│   └── test_smoke.py        # 端到端冒烟测试（python tests/test_smoke.py）
+└── docs/
+    └── add-new-site.md      # 新增站点指南
+```
+
+## 常见问题
+
+- **登录失败: 站点开启了人机验证…**：站点开了 Turnstile/腾讯验证码，账号密码模式不可用，改配置 `refresh_token`（见上文）。
+- **`TOKEN_EXPIRED` / 401**：access_token 过期属正常（脚本会先尝试自动续期）；若 refresh token 也失效（`REFRESH_TOKEN_INVALID`），重新抓一次（浏览器登录 → F12 → login 响应 → `data.refresh_token`）。
+- **`turnstile verification failed`**：说明站点开启了验证码且你配置的是密码模式，同上处理。
+- **签到返回字段变化（站点改版）**：sub2api 适配器所有接口路径均可通过站点配置 `*_path` 覆盖，无需改代码。
+- **限流**：登录接口一般限 20 次/分钟，本脚本每日 1~2 次调用，正常使用不会触发。
+- **多账号**：一个站点 `accounts` 数组里放多个对象即可，通知会汇总所有账号。
+
+## 免责声明
+
+- 本项目仅用于自动化管理**你自己**的账号的每日签到与奖励领取，请勿用于他人账号或任何违规用途；
+- 使用即代表你了解并遵守对应站点的服务条款；站点接口改版可能导致功能失效；
+- token 与账号密码只保存在你本地（`config.json` / 环境变量 / `state.json`，均不入库），请妥善保管。
+
+## License
+
+[MIT](LICENSE) © 2026 gray-pigeons
+

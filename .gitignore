@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# 用户本地配置与运行状态（切勿提交！包含账号凭证与轮换后的 token）
+config.json
+state.json
+state.*.json
+*.state.json
+
+# 环境与杂项
+.env
+.DS_Store
+Thumbs.db
+*.log
+logs/

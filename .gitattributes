@@ -1,0 +1,6 @@
+# 统一行尾，保证 Linux(青龙) / Windows / macOS 一致
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
