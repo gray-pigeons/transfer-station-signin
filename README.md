@@ -30,15 +30,19 @@ sub2api 系站点的登录接口在服务端校验人机验证（Cloudflare Turn
 ### 获取 Token（一次性的手动操作）
 
 1. 用浏览器正常登录站点（如 https://api.xingchiapi.com/login）。
-2. **取 access_token**：F12 → Application（应用）→ Local Storage → 站点域名 → 键 `auth_token`，复制其值。
-3. **取 refresh_token（推荐）**：F12 → Network（网络）→ 勾选 Preserve log → **重新登录一次** → 在请求列表中找到 `login` 请求 → Response（响应）→ 复制 `data.refresh_token`。
+2. **取 refresh_token（推荐）**：F12 → Application（应用）→ Local Storage → 站点域名 → 键 `refresh_token`，复制其值。（sub2api 家族前端会把 `auth_token`、`refresh_token` 都存进 Local Storage，直接复制即可，无需抓包；已在星驰API公益站实测）
+3. **取 access_token（备用）**：同一位置的键 `auth_token`。
 4. 把值填进 `config.json`（本地）或青龙环境变量 `TSS_CONFIG_JSON`（面板）。
+
+> 有的站点可能不在 Local Storage 存 refresh_token，可改从：F12 → Network（网络）→ 勾选 Preserve log → 重新登录一次 → `login` 请求 → Response（响应）→ 复制 `data.refresh_token`。
 
 注意：
 
 - refresh token 每次续期都会轮换（旧值立即失效），脚本会自动把新值写入脚本目录的 `state.json`（已被 .gitignore 排除，**请勿提交**）；只要定时任务的运行间隔小于站点的 refresh token 有效期（通常按天计，请保持至少每 1~3 天跑一次），即可一直免维护。
-- 如果你清空了 `state.json`、换了运行机器，或在浏览器里重新登录导致 token 家族失效，就重新抓一次 refresh_token。
-- 报 `TOKEN_EXPIRED` / `REFRESH_TOKEN_INVALID` 时，重新执行上面第 3 步即可。
+- 脚本首次运行会消耗掉浏览器里的那个 refresh_token（一次性轮换），浏览器会话本身不受影响（其 access_token 仍有效至过期）；此后浏览器若要求重新登录，属于正常现象，不影响脚本自身的续期链（保存在 `state.json` 里）。
+- 在浏览器重新登录**不会**使脚本的 token 失效（新登录属于新会话家族）。若想让脚本token作废：站点「个人设置 → 撤销所有会话」或修改密码。
+- 如果你清空了 `state.json`、换了运行机器，重新抓一次 refresh_token 即可。
+- 报 `TOKEN_EXPIRED` / `REFRESH_TOKEN_INVALID` 时，重新执行上面第 2 步即可。
 
 ## 快速开始（本地）
 
