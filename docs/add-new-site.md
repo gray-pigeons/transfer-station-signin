@@ -77,6 +77,9 @@ SITE_REGISTRY = {
 }
 ```
 
+（账号字段的多账号/环境变量/凭证优先级等完整规则见 [account-config.md](account-config.md)；
+新适配器若支持环境变量账号源，在 `sites/__init__.py` 的 `_expand_accounts` 里接入。）
+
 ### 5. 用 mock 验证
 
 参照 `tests/mock_server.py` 给你的适配器写一个最小 mock（登录、签到、余额三接口即可），

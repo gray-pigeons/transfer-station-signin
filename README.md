@@ -66,7 +66,8 @@ python3 main.py
 
 ## 配置说明
 
-配置文件结构（`config.example.json` 有完整示例）：
+配置文件结构（`config.example.json` 有完整示例）；**accounts 数组怎么填、多账号/环境变量/token 格式等详细规则**
+见 👉 [账号配置指南（accounts 与环境变量）](docs/account-config.md)：
 
 | 位置 | 字段 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -180,6 +181,7 @@ transfer-station-signin/
 │   ├── mock_server.py       # 本地 mock 站点（sub2api/newapi/teleagent/webhook）
 │   └── test_smoke.py        # 端到端冒烟测试（python tests/test_smoke.py）
 └── docs/
+    ├── account-config.md    # 账号配置指南（accounts 与环境变量）
     ├── add-new-site.md      # 新增站点指南
     └── qinglong-private-repo.md  # 青龙拉取私有仓库指南
 ```

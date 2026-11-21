@@ -1,7 +1,8 @@
 # 青龙面板拉取私有仓库指南
 
 本文档说明如何让青龙面板正确拉取 GitHub **私有仓库**（公开仓库的步骤是其子集，去掉认证即可）。
-对应的「青龙面板部署」总览见 [README](../README.md#青龙面板部署)。
+对应的「青龙面板部署」总览见 [README](../README.md#青龙面板部署)；账号（accounts/环境变量）怎么填见
+[account-config.md](account-config.md)。
 
 ## 目录
 
