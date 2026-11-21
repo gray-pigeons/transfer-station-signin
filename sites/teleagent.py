@@ -20,9 +20,16 @@
 不报错误码。因此「领到没」只能靠领取前后重查 claimed_today 判定——
 本适配器无证据不报成功（复核未见生效时按失败上报，下次运行会再试）。
 
-账号配置::
+账号配置（两种方式，可并存）::
 
+    # 方式一：直接写在 TSS_CONFIG_JSON / config.json 的 accounts 里
     {"name": "主号备注", "token": "x-token 原值，或直接粘贴整串 cookie（自动抽取）"}
+
+    # 方式二：环境变量（青龙「环境变量」新建 TELEAGENT_TOKEN，多账号换行分隔）
+    # 站点配置写 {"type": "teleagent", "token_env": "TELEAGENT_TOKEN", "accounts": []}
+    # 值示例（备注#token 格式，详见 accounts_from_env）:
+    #   主号#eyJhbGciOi...
+    #   小号#eyJhbGciOi...
 """
 from __future__ import annotations
 
@@ -56,6 +63,41 @@ def _clean_token(raw):
     if tok.lower().startswith("x-token="):
         tok = tok.split("=", 1)[1].strip()
     return tok
+
+
+def accounts_from_env(raw):
+    """把环境变量原文（如 TELEAGENT_TOKEN）解析为账号配置列表。
+
+    格式（与独立脚本版习惯兼容）::
+
+        备注一#token1
+        备注二#token2
+        token3                     # 无备注时显示为 账号N
+
+    支持换行 / ``&`` / ``,``（含中文逗号）分隔多账号；每段可直接粘贴
+    整串 cookie 或带 Bearer/x-token= 前缀的值（自动抽取）。按 token 去重。
+    """
+    parts = []
+    for line in str(raw or "").replace("\r", "\n").split("\n"):
+        for chunk in re.split(r"[&,，]", line):  # noqa: PLC2801 支持中文逗号
+            chunk = chunk.strip()
+            if chunk:
+                parts.append(chunk)
+    accounts, seen = [], set()
+    for index, part in enumerate(parts, 1):
+        remark = "账号{0}".format(index)
+        body = part
+        # 备注#token（JWT/base64url 不含 #，可安全切分；用 ey 开头防误判）
+        if "#" in part:
+            head, tail = part.split("#", 1)
+            if head.strip() and not head.strip().startswith("ey"):
+                remark, body = head.strip(), tail.strip()
+        token = _clean_token(body)
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        accounts.append({"name": remark, "token": token})
+    return accounts
 
 
 def _dig(node, key, depth=0):

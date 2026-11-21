@@ -69,12 +69,13 @@ def test_password_flow():
         assert result.ok, "密码模式首次执行应成功: {0}".format(result.message)
         assert "签到成功" in result.message, result.message
         assert result.reward == "$0.30", "奖励金额应被解析: {0}".format(result.reward)
-        assert result.balance == "$12.50", "余额应被解析: {0}".format(result.balance)
+        assert result.balance == "$12.50 → $12.80", "余额应展示前后对比: {0}".format(result.balance)
 
-        # 第二次运行：今日已签到
+        # 第二次运行：今日已签到，余额无变化只展示单一值
         results = run(cfg, state_path=state_path)
         assert results[0].ok and "今日已签到" in results[0].message, results[0].message
         assert "累计 5 天" in results[0].message, results[0].message
+        assert results[0].balance == "$12.80", results[0].balance
 
         # state 中应保存了登录返回的 token
         with open(state_path, "r", encoding="utf-8") as handle:
@@ -210,7 +211,7 @@ def test_newapi_flow():
         assert result.ok, "newapi 首次执行应成功: {0}".format(result.message)
         assert "签到成功" in result.message, result.message
         assert result.reward == "$0.30", "奖励应换算为美元: {0}".format(result.reward)
-        assert result.balance == "$12.80", "余额应为 ($12.50+$0.30): {0}".format(result.balance)
+        assert result.balance == "$12.50 → $12.80", "余额应展示前后对比: {0}".format(result.balance)
 
         # 第二次运行 → 已签到提示仍视为成功
         results = run(cfg, state_path=fresh_state_dir())
@@ -244,7 +245,7 @@ def test_teleagent_flow():
         assert "本次 +5 积分" in result.message, result.message
         assert "本期已领 4 天" in result.message, result.message
         assert result.reward == "+5 积分", result.reward
-        assert result.balance == "120 积分", result.balance
+        assert result.balance == "120 积分 → 125 积分", result.balance
 
         # 第二次运行：领取接口静默幂等，靠状态判定为已领
         results = run(cfg, state_path=fresh_state_dir())
@@ -325,6 +326,72 @@ def test_notify_panel_first_fallback():
         hook.stop()
 
 
+def test_sub2api_dedicated_balance():
+    """星驰分支专属余额：主+专属余额显示与分组明细推送。"""
+    mock = Sub2ApiMock()
+    base_url = mock.start()
+    try:
+        cfg = make_config(
+            base_url,
+            {"email": mock.email, "password": mock.password},
+            site_extra={"dedicated_balance": True},
+        )
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok, result.message
+        assert result.balance == (
+            "主 $12.50 · 专属 $5.00 → 主 $12.80 · 专属 $5.00"
+        ), result.balance
+        joined_extra = "\n".join(result.extra)
+        assert "专属余额[GPT公益]" in joined_extra, result.extra
+        assert "本周消耗 $14.39" in joined_extra, result.extra
+        assert "距下一档还需 $14985.61" in joined_extra, result.extra
+        return "专属余额显示与分组明细 OK"
+    finally:
+        mock.stop()
+
+
+def test_teleagent_token_env():
+    """TELEAGENT_TOKEN 环境变量账号源：多账号/备注/去重。"""
+    mock = TeleAgentMock()
+    api_base = mock.start()
+    env_name = "TSS_TEST_TELE_TOKEN"
+    old = os.environ.get(env_name)
+    try:
+        # 备注一#token1 、小号# 同一个 token1（应去重）、无备注 token2 前缀提取
+        os.environ[env_name] = (
+            "主号#{0}\n小号#{0} & x-token={1}".format(mock.token, mock.token)
+        )
+        cfg = {
+            "sites": [
+                {
+                    "type": "teleagent",
+                    "name": "Mock TeleAgent",
+                    "token_env": env_name,
+                    "accounts": [],
+                    "verify_delays": [0.05, 0.1],
+                }
+            ],
+            "request": {"timeout": 10, "retries": 1},
+        }
+        # token_env 展开的 base_url 默认值依赖 config 层；直接补上
+        cfg["sites"][0]["base_url"] = "https://agent.teleai.com.cn"
+        cfg["sites"][0]["api_base"] = api_base
+        results = run(cfg, state_path=fresh_state_dir())
+        assert len(results) == 1, "两个相同 token 应去重为 1: {0}".format(
+            [r.account for r in results]
+        )
+        assert results[0].ok, results[0].message
+        assert results[0].account == "主***", "备注应作为账号名: {0}".format(results[0].account)
+        return "环境变量账号源(备注/去重/前缀提取) OK"
+    finally:
+        if old is None:
+            os.environ.pop(env_name, None)
+        else:
+            os.environ[env_name] = old
+        mock.stop()
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -339,6 +406,8 @@ def main():
         ("teleagent v2兑底v3", test_teleagent_v2_fallback),
         ("teleagent 全量头自适应", test_teleagent_full_headers),
         ("通知面板优先回退", test_notify_panel_first_fallback),
+        ("专属余额推送", test_sub2api_dedicated_balance),
+        ("环境变量账号源", test_teleagent_token_env),
     ]
     failures = []
     for name, func in cases:

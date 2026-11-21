@@ -1,7 +1,7 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """本地自测用的模拟站点（无需真实账号即可跑通全流程）。
 
-- ``Sub2ApiMock``: sub2api 面板核心接口；
+- ``Sub2ApiMock``: sub2api 面板核心接口（含星驰专属余额分支）；
 - ``NewApiMock``: new-api 家族常用接口（session cookie + new-api-user 请求头）；
 - ``TeleAgentMock``: TeleAgent 积分福利社接口（X-Token 头 + 静默幂等领取）；
 - ``WebhookCaptureMock``: 企业微信 webhook 捕获器（记录 POST 并返回 errcode=0）。
@@ -24,7 +24,8 @@ class Sub2ApiMock(object):
 
     - 登录在 captcha 关闭时可用密码；
     - /auth/refresh 会像真实站点一样轮换 refresh_token（旧值立即失效）；
-    - /user/checkin 支持「查询状态 + 领取 + 已领取提示」。
+    - /user/checkin 支持「查询状态 + 领取 + 已领取提示」，领取后余额真实入账；
+    - /user/profile 与 /user/dedicated-balance 提供主余额 + 专属余额（星驰分支）。
     """
 
     def __init__(self):
@@ -34,6 +35,20 @@ class Sub2ApiMock(object):
         self.refresh_token = "srt-initial-refresh-token"
         self.claimed = False
         self.balance_value = 12.5
+        # 专属余额（星驰分支福利机制，按周重置）
+        self.dedicated_balance_value = 5.0
+        self.dedicated_enabled_flag = True
+        self.dedicated_groups = [
+            {
+                "group_id": 3,
+                "group_name": "GPT公益",
+                "spent": 14.3868553,
+                "granted": 0,
+                "per": 15000,
+                "amount": 5000,
+                "next_at": 14985.6131447,
+            }
+        ]
         self.turnstile_enabled = False
         self.prize_amount = 0.3
         self.checkin_amount = 0.3
@@ -63,6 +78,17 @@ class Sub2ApiMock(object):
         self._counter += 1
         self.access_token = "mock-access-{0}".format(self._counter)
         self.refresh_token = "mock-refresh-{0}".format(self._counter)
+
+    def _checkin_status_payload(self):
+        return {
+            "claimed": self.claimed,
+            "available": not self.claimed,
+            "amount": self.checkin_amount,
+            "total_count": self.total_count + (1 if self.claimed else 0),
+            "total_amount": self.total_amount
+            + (self.checkin_amount if self.claimed else 0),
+            "reset_at": "2026-11-22T00:00:00+08:00",
+        }
 
     def _build_handler(self):
         mock = self
@@ -127,6 +153,27 @@ class Sub2ApiMock(object):
                                 "id": 1,
                                 "email": mock.email,
                                 "balance": mock.balance_value,
+                                "dedicated_balance": mock.dedicated_balance_value,
+                                "frozen_balance": 0,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/user/dedicated-balance":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "enabled": mock.dedicated_enabled_flag,
+                                "balance": mock.dedicated_balance_value,
+                                "week_start": "2026-11-16T00:00:00+08:00",
+                                "week_end": "2026-11-23T00:00:00+08:00",
+                                "groups": mock.dedicated_groups,
+                                "spend_groups": ["Astra-专属余额"],
                             },
                         },
                     )
@@ -139,14 +186,7 @@ class Sub2ApiMock(object):
                         {
                             "code": 0,
                             "message": "success",
-                            "data": {
-                                "claimed": mock.claimed,
-                                "available": not mock.claimed,
-                                "amount": mock.checkin_amount,
-                                "total_count": mock.total_count + (1 if mock.claimed else 0),
-                                "total_amount": mock.total_amount + (mock.checkin_amount if mock.claimed else 0),
-                                "reset_at": "2026-11-22T00:00:00+08:00",
-                            },
+                            "data": mock._checkin_status_payload(),
                         },
                     )
                 elif path == "/api/v1/lottery":
@@ -182,8 +222,8 @@ class Sub2ApiMock(object):
 
             def do_POST(self):
                 path = self.path.split("?")[0]
-                # Always read the request body first: under HTTP/1.1 keep-alive, not reading the body would leave it in the stream,
-                # causing the next request line to be concatenated with leftover characters (e.g. `{}GET`) and return 501
+                # 先读掉请求体（keep-alive 下未读的 body 会残留在流里，
+                # 使下一个请求行被拼上脏字节如 `{}GET` 而返回 501）
                 body = self._read_json()
                 if path == "/api/v1/auth/login":
                     if (
@@ -254,6 +294,8 @@ class Sub2ApiMock(object):
                         )
                     else:
                         mock.claimed = True
+                        # 奖励真实入账，供「签到前后余额对比」展示验证
+                        mock.balance_value += mock.checkin_amount
                         self._send(
                             200,
                             {
@@ -333,16 +375,13 @@ class NewApiMock(object):
         return self.base_url
 
     def stop(self):
-        # 说明: Windows 下 OS 可能把刚释放的端口再分配给下一个 mock，而旧监听 socket 可能仍未完全释放，
-        # 造成请求串台(打到上一个测试的 mock)。测试是短生命周期进程，这里选择不真正关闭服务器:
-        # 端口保持占用不会被复用，daemon 线程随进程退出自动清理，测试因此稳定确定。
         pass
 
     def _build_handler(self):
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"  # keep-alive，避免连接频繁重建造成偶发 RST 竞态
+            protocol_version = "HTTP/1.1"
 
             def log_message(self, *args):
                 pass
@@ -399,8 +438,7 @@ class NewApiMock(object):
 
             def do_POST(self):
                 path = self.path.split("?")[0]
-                # 先读掉请求体（keep-alive 下未读的 body 会残留在流里，
-                # 使下一个请求行被拼上脏字节如 `{}GET` 而返回 501）
+                # 先读掉请求体（keep-alive 协议下避免残留字节串台）
                 body = self._read_json()
                 if path == "/api/user/login":
                     if (
@@ -463,6 +501,7 @@ class TeleAgentMock(object):
     - ``require_full_headers=True`` 时精简头（无 X-Nonce）一律 401，
       用于驱动适配器的「401 自动换全量头重试」逻辑；
     - 领取接口静默幂等：无论领没领过都返回 ``{"code":200,"data":[]}``；
+    - 领取成功后积分余额即入账，供「前后余额对比」展示验证；
     - ``v2_broken=True`` 时 v2 状态接口返回 code 500，驱动 v3 兜底逻辑。
     """
 
@@ -471,8 +510,8 @@ class TeleAgentMock(object):
         self.points = 5            # daily_claimable_points
         self.days = 3              # total_claim_days
         self.total = 15            # total_claimed_points
-        self.claimed = False
         self.balance_value = 120   # current_points_balance
+        self.claimed = False
         self.v2_broken = False
         self.require_full_headers = False
         self._server = None
@@ -489,7 +528,6 @@ class TeleAgentMock(object):
         return self.base_url
 
     def stop(self):
-        # 同其它 mock：保持端口占用避免串台，daemon 线程随进程退出清理
         pass
 
     def _task_payload(self):
@@ -512,7 +550,7 @@ class TeleAgentMock(object):
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"  # keep-alive
+            protocol_version = "HTTP/1.1"
 
             def log_message(self, *args):
                 pass
@@ -554,6 +592,7 @@ class TeleAgentMock(object):
                         mock.claimed = True
                         mock.total += mock.points
                         mock.days += 1
+                        mock.balance_value += mock.points  # 积分入账
                     self._send(200, {"code": 200, "message": "ok", "data": []})
                 elif path.endswith("/companyStore/userCenter"):
                     self._send(
@@ -616,7 +655,3 @@ class WebhookCaptureMock(object):
                 self.wfile.write(body)
 
         return Handler
-
-
-
-

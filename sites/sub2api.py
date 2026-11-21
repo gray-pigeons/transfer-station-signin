@@ -2,29 +2,45 @@
 """sub2api 系站点适配器（星驰API公益站同源站点）。
 
 背景: sub2api 是开源的「订阅转 API」网关（https://github.com/Wei-Shaw/sub2api），
-众多 AI 公益站基于它二次开发；星驰API公益站即为其带「签到/抽奖/盲盒」福利模块的分支。
+众多 AI 公益站基于它二次开发；星驰API公益站即为其带「签到/抽奖/盲盒/专属余额」
+福利模块的分支。
 
-接口约定（已与上游 Go 源码逐一核对）::
+接口约定（已与上游 Go 源码逐一核对，并在星驰实测）::
 
     响应统一包装: {"code": 0, "message": "success", "data": {...}}
     失败时 code 为数字(400/401)或字符串("UNAUTHORIZED")并常带 reason 字段。
 
     登录:     POST /api/v1/auth/login        {"email","password","turnstile_token"?}
     续期:     POST /api/v1/auth/refresh       {"refresh_token"} → 新 access/refresh token
-    用户资料: GET  /api/v1/user/profile        → data.balance（美元余额）
+    用户资料: GET  /api/v1/user/profile        → data.balance / data.dedicated_balance
+    专属余额: GET  /api/v1/user/dedicated-balance → data.balance + 分组明细(按周重置)
     签到:     GET  /api/v1/user/checkin       → 今日状态; POST /api/v1/user/checkin → 领取
     抽奖:     GET  /api/v1/lottery            → 门票状态; POST /api/v1/lottery/draw
     盲盒:     GET  /api/v1/lottery/blind-box; POST /api/v1/lottery/blind-box/open
 
 鉴权模式（自动按优先级择优，详见 README「获取 Token」一节）:
 
-1. ``refresh_token``（推荐）: 浏览器手动登录一次后抓取；脚本每次运行自动续期并把
-   轮换后的新 token 保存到 state.json。只要两次运行的间隔小于站点的 refresh token
-   有效期（按天计），即可长期免维护。
+1. ``refresh_token``（推荐）: 浏览器手动登录一次后抓取（Local Storage 的
+   ``refresh_token`` 键）；脚本每次运行自动续期并把轮换后的新 token 保存到
+   state.json。只要两次运行的间隔小于站点的 refresh token 有效期（按天计），
+   即可长期免维护。
 2. ``access_token``: 浏览器 localStorage 中的 auth_token（JWT）；有效期较短且可能
    绑定 IP/UA 会话指纹，跨设备复用可能失效，过期后需重新抓取。
 3. ``email + password``: 仅当站点未开启人机验证时可用（星驰API已开启 Turnstile，
    密码登录会被服务端拒绝并得到明确提示）。
+
+专属余额（星驰分支福利，站点配置 ``dedicated_balance: true`` 开启）::
+
+    GET /api/v1/user/dedicated-balance →
+    {"enabled": true, "balance": 0, "week_start": "...", "week_end": "...",
+     "groups": [{"group_name": "GPT公益", "spent": 14.38, "granted": 0,
+                 "per": 15000, "amount": 5000, "next_at": 14985.61}],
+     "spend_groups": ["Astra-专属余额"]}
+
+    - 余额展示为「主 $X · 专属 $Y」（profile 缺 dedicated_balance 字段时回退
+      独立接口查询）；
+    - 分组明细（本周消耗/距下一档）追加到结果 extra，一并进通知推送；
+    - 非 sub2api 星驰分支的站点无此接口（404）时静默降级，不影响签到。
 """
 from __future__ import annotations
 
@@ -63,11 +79,16 @@ class Sub2ApiSite(BaseSite):
         ).strip()
         self.lottery_enabled = bool(self.site_cfg.get("lottery", False))
         self.blind_box_enabled = bool(self.site_cfg.get("blind_box", False))
+        # 专属余额（星驰等公益站分支的福利机制，按周重置；非本家族接口可保持 false）
+        self.dedicated_enabled = bool(self.site_cfg.get("dedicated_balance", False))
         # 站点改版时可经由配置覆盖接口路径
         self.path_settings = self.site_cfg.get("settings_path") or "/settings/public"
         self.path_login = self.site_cfg.get("login_path") or "/auth/login"
         self.path_refresh = self.site_cfg.get("refresh_path") or "/auth/refresh"
         self.path_profile = self.site_cfg.get("profile_path") or "/user/profile"
+        self.path_dedicated = (
+            self.site_cfg.get("dedicated_balance_path") or "/user/dedicated-balance"
+        )
         self.path_checkin = self.site_cfg.get("checkin_path") or "/user/checkin"
         self.path_lottery = self.site_cfg.get("lottery_path") or "/lottery"
         self.path_lottery_draw = self.site_cfg.get("lottery_draw_path") or "/lottery/draw"
@@ -76,6 +97,7 @@ class Sub2ApiSite(BaseSite):
             self.site_cfg.get("blind_box_open_path") or "/lottery/blind-box/open"
         )
         self._token = ""
+        self._dedicated_detail = None
         self.state_key = "sub2api::{0}::{1}".format(
             self.base_url,
             (self.email or self.account_key).lower(),
@@ -334,6 +356,7 @@ class Sub2ApiSite(BaseSite):
             reward = self._fmt_money(amount)
         return "，".join(message_parts), reward
 
+    # ---------------------------------------------------------------- 余额
     def balance(self):
         data = self._api("GET", self.path_profile)
         if not isinstance(data, dict):
@@ -341,10 +364,69 @@ class Sub2ApiSite(BaseSite):
         value = data.get("balance")
         if value is None:
             return ""
-        return self._fmt_money(value)
+        if not self.dedicated_enabled:
+            return self._fmt_money(value)
+        # 开启专属余额时：主 + 专属一起展示，并查询分组明细（供 extra 推送）
+        dedicated = data.get("dedicated_balance")
+        fallback = self._dedicated_balance()
+        if dedicated is None:
+            dedicated = fallback
+        parts = ["主 {0}".format(self._fmt_money(value))]
+        if dedicated is not None:
+            parts.append("专属 {0}".format(self._fmt_money(dedicated)))
+        return " · ".join(parts)
 
+    def _dedicated_balance(self):
+        """查询专属余额总量并缓存分组明细（供 extra 展示）。"""
+        if self._dedicated_detail is not None:
+            return self._dedicated_detail.get("balance")
+        try:
+            data = self._api("GET", self.path_dedicated)
+        except ApiError as exc:
+            # 非星驰分支无此接口（404）时静默降级，不影响签到
+            logger.debug("[%s] 专属余额接口不可用(忽略): %s", self.name, exc)
+            self._dedicated_detail = {}
+            return None
+        if not isinstance(data, dict):
+            self._dedicated_detail = {}
+            return None
+        self._dedicated_detail = data
+        if data.get("enabled") is False:
+            return None  # 专属余额功能未开启
+        value = data.get("balance")
+        return value if value is not None else 0
+
+    def _dedicated_lines(self):
+        """专属余额分组明细（推送 extra），仅开启 dedicated_balance 时展示。"""
+        if not self.dedicated_enabled or not isinstance(self._dedicated_detail, dict):
+            return ""
+        data = self._dedicated_detail
+        if data.get("enabled") is False:
+            return ""
+        groups = data.get("groups")
+        if not isinstance(groups, list) or not groups:
+            return ""
+        lines = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            name = str(group.get("group_name") or "分组")
+            spent = group.get("spent")
+            nxt = group.get("next_at")
+            piece = "专属余额[{0}] 本周消耗 {1}".format(
+                name, self._fmt_money(spent) if spent is not None else "-"
+            )
+            if isinstance(nxt, (int, float)) and nxt > 0:
+                piece += "，距下一档还需 {0}".format(self._fmt_money(nxt))
+            lines.append(piece)
+        return "\n".join(lines)
+
+    # ---------------------------------------------------------------- 附加动作
     def extra_actions(self):
         actions = []
+        detail = self._dedicated_lines()
+        if detail:
+            actions.append(detail)
         if self.lottery_enabled:
             actions.append(self._lottery_draw())
         if self.blind_box_enabled:

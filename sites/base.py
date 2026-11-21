@@ -155,13 +155,19 @@ class BaseSite(ABC):
         except Exception:  # noqa: BLE001
             pass
 
+        # 签到前后余额对比：有变化时展示「前 → 后」，一眼看清奖励到账
+        if balance_before and balance_after and balance_before != balance_after:
+            balance_field = "{0} → {1}".format(balance_before, balance_after)
+        else:
+            balance_field = balance_after or balance_before
+
         return CheckinResult(
             self.name,
             masked,
             ok,
             message,
             reward=reward,
-            balance=balance_after or balance_before,
+            balance=balance_field,
             extra=extra,
         )
 

@@ -6,6 +6,7 @@
       "base_url": "https://api.xingchiapi.com",
       "lottery": false,
       "blind_box": false,
+      "dedicated_balance": true,
       "accounts": [
         {
           "email": "your-email@example.com",
@@ -30,12 +31,8 @@
     {
       "type": "teleagent",
       "name": "TeleAgent 星辰（积分福利社）",
-      "accounts": [
-        {
-          "name": "主号",
-          "token": "网页登录后 F12 → Application → Cookies → x-token（直接粘整串 cookie 也可以，会自动抽取）"
-        }
-      ]
+      "token_env": "TELEAGENT_TOKEN",
+      "accounts": []
     }
   ],
   "notify": {

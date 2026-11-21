@@ -77,6 +77,8 @@ python3 main.py
 | | `lottery` |  | sub2api：签到后自动抽奖（默认 false） |
 | | `blind_box` |  | sub2api：自动开盲盒（默认 false） |
 | | `api_base` / `app_version` / `verify_delays` |  | teleagent：接口前缀 / 客户端版本号 / 领取后复核等待秒数（默认 0.8/1.8/3.0） |
+| | `dedicated_balance` |  | sub2api（星驰）：`true` 时推送主余额+专属余额及分组明细（主 $X · 专属 $Y），默认 false |
+| | `token_env` |  | 账号从环境变量读取（如 teleagent 填 `TELEAGENT_TOKEN`，详见「环境变量」节），可与 accounts 并存自动去重 |
 | | `*_path` |  | 接口路径覆盖（站点改版时无需改代码，如 `checkin_path`、`login_path`） |
 | `sites[].accounts[]` | `email` / `username` | ✅* | 账号（sub2api 用 email；newapi 用 username） |
 | | `password` | ✅* | 密码（无验证码站点可用） |
@@ -99,19 +101,20 @@ python3 main.py
 | `TSS_CONFIG` | 配置文件路径 |
 | `TSS_STATE` | token 状态文件路径（默认脚本目录 `state.json`） |
 | `TSS_LOG` | 日志级别（默认 INFO，调试用 DEBUG） |
+| `TELEAGENT_TOKEN` | teleagent 站点可用 `token_env` 指向本变量，多账号换行/`&`/`,`分隔，支持 `备注#token` 格式（也可直接粘整串 cookie），详见上文 teleagent 示例 |
 
 ## 青龙面板部署
 
 1. **安装依赖**：面板「依赖管理」→ Python3 → 添加 `requests`。
-2. **拉取仓库**（私有仓库需在链接里嵌 token，见下）：
-   - 订阅管理 → 创建订阅，链接填 `https://github.com/gray-pigeons/transfer-station-signin.git`，分支 `main`，定时随意（如 `0 8 * * *` 每天早上拉一次更新）。
-   - 私有仓库写法：`https://<你的GitHub token>@github.com/gray-pigeons/transfer-station-signin.git`（建议用只读该仓库的 fine-grained token，泄露风险可控；仓库转公开后可去掉 token）。
+2. **拉取仓库**（含私有仓库认证的完整步骤）👉 **[青龙面板拉取私有仓库指南](docs/qinglong-private-repo.md)**
+   - 要点：GitHub 建 Fine-grained 只读 Token → 订阅管理创建订阅（仓库类型=**私有仓库**、拉取方式=**用户名密码/Token**、链接不嵌 token）→ 运行订阅验证。
 3. **创建定时任务**：
    - 若订阅时启用了「自动创建任务」，脚本头部的 cron 注释（默认每天 08:30）会被识别自动建任务；
    - 也可手动新建：命令 `task transfer-station-signin/main.py`，定时规则如 `30 8 * * *`。
 4. **配置账号**（二选一）：
    - **推荐**：面板「环境变量」新建 `TSS_CONFIG_JSON`，值为完整配置 JSON（与 `config.json` 内容一致，一行即可）；
-   - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）。
+   - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）；
+   - teleagent 的 token 可以不写在 JSON 里：另建环境变量 `TELEAGENT_TOKEN` 存 x-token，`TSS_CONFIG_JSON` 里 teleagent 站点配置 `"token_env": "TELEAGENT_TOKEN"` 即可（多账号支持，见「环境变量」节）。
 5. **通知**：默认 `panel_first`——先用青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配好任一渠道即可；面板没配渠道时自动回退 `wecom_webhooks`。想两处同时推送改 `notify.mode: "all"`。详见下节。
 6. **验证**：手动点一次任务的「运行」，查看日志。
 
@@ -137,10 +140,17 @@ python3 main.py
 ## 公益站签到 1/1
 执行时间: 2026-11-21 08:30:12
 
-[星驰API公益站] te***@qq.com | 成功 | 签到成功，奖励 $0.30 | 余额 $12.50
+[星驰API公益站] te***@qq.com | 成功 | 签到成功 | 奖励 $600.00 | 主 $1585.61 · 专属 $5.00 → 主 $2185.61 · 专属 $5.00
+  - 专属余额[GPT公益] 本周消耗 $14.39，距下一档还需 $14985.61
 
 汇总: 1/1 个账号成功
 ```
+
+余额展示规则：
+
+- 开启 `dedicated_balance` 的 sub2api 站点显示「主 $X · 专属 $Y」；未开启只显示 `$X`；
+- 签到前后余额变化时展示「前 → 后」（奖励到账一目了然），无变化只显示当前值；
+- 专属余额分组明细（本周消耗/距下一档）作为附加行进推送。
 
 ## 新增站点适配器
 
@@ -170,7 +180,8 @@ transfer-station-signin/
 │   ├── mock_server.py       # 本地 mock 站点（sub2api/newapi/teleagent/webhook）
 │   └── test_smoke.py        # 端到端冒烟测试（python tests/test_smoke.py）
 └── docs/
-    └── add-new-site.md      # 新增站点指南
+    ├── add-new-site.md      # 新增站点指南
+    └── qinglong-private-repo.md  # 青龙拉取私有仓库指南
 ```
 
 ## 常见问题

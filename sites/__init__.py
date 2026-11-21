@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from sites.base import BaseSite, CheckinResult, SiteError, mask_account
 from sites.newapi import NewApiSite
 from sites.sub2api import Sub2ApiSite
-from sites.teleagent import TeleAgentSite
+from sites.teleagent import TeleAgentSite, accounts_from_env
 
 logger = logging.getLogger("tss")
 
@@ -20,6 +21,56 @@ SITE_REGISTRY = {
     NewApiSite.site_type: NewApiSite,
     TeleAgentSite.site_type: TeleAgentSite,
 }
+
+
+def _expand_accounts(site_cfg, site_type):
+    """合并 accounts 与 token_env 环境变量源，按 token/账号特征去重。"""
+    accounts = []
+    for account in site_cfg.get("accounts") or []:
+        if isinstance(account, dict):
+            accounts.append(account)
+
+    env_name = str(site_cfg.get("token_env") or "").strip()
+    if env_name:
+        raw = os.environ.get(env_name) or ""
+        env_accounts = []
+        if site_type == TeleAgentSite.site_type:
+            env_accounts = accounts_from_env(raw)
+        else:
+            # 通用兜底：环境变量整串视为单账号 token（teleagent 之外的类型可自行扩展）
+            token = str(raw).strip()
+            if token:
+                env_accounts = [{"token": token}]
+        if env_accounts:
+            accounts.extend(env_accounts)
+            logger.info(
+                "站点 %s 从环境变量 %s 追加了 %d 个账号",
+                site_cfg.get("name") or site_type,
+                env_name,
+                len(env_accounts),
+            )
+        elif not raw.strip():
+            logger.warning(
+                "站点 %s 配置了 token_env=%s 但该环境变量未设置，"
+                "将只使用 accounts 里的账号",
+                site_cfg.get("name") or site_type,
+                env_name,
+            )
+
+    # 按 token 去重（环境变量与 accounts 重复时保留先前出现的）
+    seen = set()
+    unique = []
+    for account in accounts:
+        marker = account.get("token") or account.get("refresh_token") or account.get(
+            "access_token"
+        ) or account.get("email") or account.get("username") or str(account)
+        marker = str(marker).strip()
+        if marker and marker in seen:
+            continue
+        if marker:
+            seen.add(marker)
+        unique.append(account)
+    return unique
 
 
 def build_sites(cfg, options=None, only_site=None, only_account=None):
@@ -48,10 +99,11 @@ def build_sites(cfg, options=None, only_site=None, only_account=None):
                 ", ".join(sorted(SITE_REGISTRY)),
             )
             continue
-        accounts = site_cfg.get("accounts") or []
+        accounts = _expand_accounts(site_cfg, site_type)
         if not accounts:
             logger.warning(
-                "站点 %s 未配置 accounts，已跳过", site_cfg.get("name") or site_type
+                "站点 %s 未配置任何账号（accounts 为空且 token_env 环境变量未配置），已跳过",
+                site_cfg.get("name") or site_type,
             )
             continue
         for account in accounts:

@@ -101,17 +101,31 @@ def validate(cfg):
         if not isinstance(site, dict):
             issues.append("{0}: 必须是 JSON 对象".format(label))
             continue
-        if not str(site.get("type") or "").strip():
-            issues.append("{0}: 缺少 type 字段（如 sub2api / newapi / teleagent）".format(label))
+        site_type = str(site.get("type") or "").strip()
+        if not site_type:
+            issues.append(
+                "{0}: 缺少 type 字段（如 sub2api / newapi / teleagent）".format(label)
+            )
+            continue
+        token_env = str(site.get("token_env") or "").strip()
         if not site.get("enabled", True):
             # 已禁用的站点不参与校验与执行（可用 enabled:false 放占位配置）
             continue
+        if site_type == "teleagent" and not str(
+            site.get("base_url") or ""
+        ).strip():
+            # teleagent 固定官方域名，base_url 可省略
+            site["base_url"] = "https://agent.teleai.com.cn"
         if not str(site.get("base_url") or "").strip():
             issues.append("{0}: 缺少 base_url".format(label))
         accounts = site.get("accounts")
-        if not isinstance(accounts, list) or not accounts:
-            issues.append("{0}: 缺少 accounts 数组".format(label))
+        if (not isinstance(accounts, list) or not accounts) and not token_env:
+            issues.append(
+                "{0}: 缺少 accounts 数组（或配置 token_env 从环境变量读取账号）".format(label)
+            )
             continue
+        if token_env:
+            continue  # 环境变量账号源的结构在运行时展开，这里不再逐一校验
         for acc_index, account in enumerate(accounts, 1):
             if not isinstance(account, dict):
                 issues.append("{0} 账号#{1}: 必须是 JSON 对象".format(label, acc_index))
