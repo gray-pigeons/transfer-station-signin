@@ -2,7 +2,9 @@
 """本地自测用的模拟站点（无需真实账号即可跑通全流程）。
 
 - ``Sub2ApiMock``: sub2api 面板核心接口；
-- ``NewApiMock``: new-api 家族常用接口（session cookie + new-api-user 请求头）。
+- ``NewApiMock``: new-api 家族常用接口（session cookie + new-api-user 请求头）；
+- ``TeleAgentMock``: TeleAgent 积分福利社接口（X-Token 头 + 静默幂等领取）；
+- ``WebhookCaptureMock``: 企业微信 webhook 捕获器（记录 POST 并返回 errcode=0）。
 """
 from __future__ import annotations
 
@@ -450,6 +452,168 @@ class NewApiMock(object):
                         )
                 else:
                     self._send(200, {"success": False, "message": "未知接口"})
+
+        return Handler
+
+
+class TeleAgentMock(object):
+    """TeleAgent「积分福利社」最小模拟站点。
+
+    - 所有接口要求请求头 ``X-Token`` 与 mock.token 一致，否则 401；
+    - ``require_full_headers=True`` 时精简头（无 X-Nonce）一律 401，
+      用于驱动适配器的「401 自动换全量头重试」逻辑；
+    - 领取接口静默幂等：无论领没领过都返回 ``{"code":200,"data":[]}``；
+    - ``v2_broken=True`` 时 v2 状态接口返回 code 500，驱动 v3 兜底逻辑。
+    """
+
+    def __init__(self):
+        self.token = "mock-x-token-abc123"
+        self.points = 5            # daily_claimable_points
+        self.days = 3              # total_claim_days
+        self.total = 15            # total_claimed_points
+        self.claimed = False
+        self.balance_value = 120   # current_points_balance
+        self.v2_broken = False
+        self.require_full_headers = False
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="127.0.0.1", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://{0}:{1}".format(
+            self._server.server_address[0], self._server.server_address[1]
+        )
+        return self.base_url
+
+    def stop(self):
+        # 同其它 mock：保持端口占用避免串台，daemon 线程随进程退出清理
+        pass
+
+    def _task_payload(self):
+        return {
+            "code": 200,
+            "message": "ok",
+            "data": {
+                "daily_task": {
+                    "visible": True,
+                    "claimed_today": self.claimed,
+                    "daily_claimable_points": self.points,
+                    "daily_points": self.points,
+                    "total_claim_days": self.days,
+                    "total_claimed_points": self.total,
+                }
+            },
+        }
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keep-alive
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _reject(self, message):
+                self._send(401, {"code": 401, "message": message})
+
+            def _check_auth(self):
+                if self.headers.get("X-Token") != mock.token:
+                    self._reject("token invalid")
+                    return False
+                if mock.require_full_headers and not self.headers.get("X-Nonce"):
+                    self._reject("missing nonce")
+                    return False
+                return True
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if not self._check_auth():
+                    return
+                if path.endswith("/companyStore/v2/checkDayTask"):
+                    if mock.v2_broken:
+                        self._send(200, {"code": 500, "message": "backend error"})
+                    else:
+                        self._send(200, mock._task_payload())
+                elif path.endswith("/companyStore/v3/checkDayTask"):
+                    self._send(200, mock._task_payload())
+                elif path.endswith("/companyStore/checkTask"):
+                    # 静默幂等：领取成功与已领取的响应完全一致
+                    if not mock.claimed:
+                        mock.claimed = True
+                        mock.total += mock.points
+                        mock.days += 1
+                    self._send(200, {"code": 200, "message": "ok", "data": []})
+                elif path.endswith("/companyStore/userCenter"):
+                    self._send(
+                        200,
+                        {
+                            "code": 200,
+                            "message": "ok",
+                            "data": {"current_points_balance": mock.balance_value},
+                        },
+                    )
+                else:
+                    self._send(404, {"code": 404, "message": "not found"})
+
+        return Handler
+
+
+class WebhookCaptureMock(object):
+    """模拟企业微信 webhook：记录收到的 POST 并返回 errcode=0。"""
+
+    def __init__(self):
+        self.requests = []
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="127.0.0.1", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://{0}:{1}".format(
+            self._server.server_address[0], self._server.server_address[1]
+        )
+        return self.base_url
+
+    def stop(self):
+        pass
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    payload = json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    payload = {"_raw": raw.decode("utf-8", "replace")[:200]}
+                mock.requests.append({"path": self.path, "json": payload})
+                body = json.dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
         return Handler
 

@@ -102,7 +102,10 @@ def validate(cfg):
             issues.append("{0}: 必须是 JSON 对象".format(label))
             continue
         if not str(site.get("type") or "").strip():
-            issues.append("{0}: 缺少 type 字段（如 sub2api / newapi）".format(label))
+            issues.append("{0}: 缺少 type 字段（如 sub2api / newapi / teleagent）".format(label))
+        if not site.get("enabled", True):
+            # 已禁用的站点不参与校验与执行（可用 enabled:false 放占位配置）
+            continue
         if not str(site.get("base_url") or "").strip():
             issues.append("{0}: 缺少 base_url".format(label))
         accounts = site.get("accounts")
@@ -115,12 +118,12 @@ def validate(cfg):
                 continue
             has_login = any(
                 account.get(key)
-                for key in ("email", "username", "access_token", "refresh_token")
+                for key in ("email", "username", "access_token", "refresh_token", "token")
             )
             if not has_login:
                 issues.append(
                     "{0} 账号#{1}: 至少需要 email/username/password 或 "
-                    "refresh_token/access_token 其一".format(label, acc_index)
+                    "refresh_token/access_token/token 其一".format(label, acc_index)
                 )
 
     if issues:

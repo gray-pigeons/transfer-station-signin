@@ -23,6 +23,24 @@ _CANDIDATE_FILES = (
     "/ql/scripts/notify.py",
 )
 
+# 青龙「系统设置 → 通知设置」里配好任意一个渠道后，对应环境变量即存在。
+# 调用前先检查，可避免 sendNotify 在任务日志里写
+# 「无推送渠道，请检查通知变量是否正确」这类噪音。
+NOTIFY_ENV_KEYS = (
+    "PUSH_KEY", "BARK_PUSH", "BARK_KEY", "BARK_DEVICE_TOKEN",
+    "TG_BOT_TOKEN", "TG_USER_ID",
+    "DD_BOT_TOKEN", "DD_BOT_SECRET", "FSKEY",
+    "WE_COM_KEY", "QYWX_KEY", "QYWX_AM",
+    "WEBHOOK_URL", "WEBHOOK_TOKEN",
+    "GOTIFY_URL", "GOTIFY_TOKEN",
+    "GOBOT_URL", "GOBOT_TOKEN",
+    "PUSH_PLUS_TOKEN", "PUSHME_KEY", "SERVERCHAN_KEY", "IGOT_KEY", "CHAT_WEBHOOK",
+)
+
+
+def _has_channel():
+    return any(str(os.environ.get(key) or "").strip() for key in NOTIFY_ENV_KEYS)
+
 
 def _load_qinglong_notify():
     for path in _CANDIDATE_FILES:
@@ -43,10 +61,12 @@ def send(title, content):
     """调用青龙面板 notify.sendNotify，返回 (是否成功, 详情)。"""
     module = _load_qinglong_notify()
     if module is None:
-        return False, "未检测到青龙 notify 模块"
+        return False, "未检测到青龙 notify 模块（本地/非青龙环境）"
     send_notify = getattr(module, "sendNotify", None)
     if not callable(send_notify):
         return False, "青龙 notify 模块缺少 sendNotify 函数"
+    if not _has_channel():
+        return False, "青龙面板未配置任何通知渠道（系统设置 → 通知设置）"
     try:
         result = send_notify(title, content)
         if inspect.iscoroutine(result):

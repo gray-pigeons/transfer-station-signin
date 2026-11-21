@@ -26,9 +26,20 @@
           "password": "your-password"
         }
       ]
+    },
+    {
+      "type": "teleagent",
+      "name": "TeleAgent 星辰（积分福利社）",
+      "accounts": [
+        {
+          "name": "主号",
+          "token": "网页登录后 F12 → Application → Cookies → x-token（直接粘整串 cookie 也可以，会自动抽取）"
+        }
+      ]
     }
   ],
   "notify": {
+    "mode": "panel_first",
     "wecom_webhooks": [
       "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=替换成你的机器人key"
     ],

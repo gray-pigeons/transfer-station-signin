@@ -2,8 +2,8 @@
 
 AI 公益站 / 中转站**自动登录与每日签到**脚本（Python 3，支持青龙面板）。
 
-目标是把你每天手动去各个 AI API 公益站点的「签到领额度」变成无人值守的定时任务：
-脚本自动登录 → 签到 → （可选）抽奖/开盲盒 → 汇总余额变化 → 推送通知到企业微信或青龙面板。
+目标： 把你每天手动去各个 AI 站点的「签到/领积分/领额度」变成无人值守的定时任务：
+脚本自动登录 → 签到 → （可选）抽奖/开盲盒 → 汇总余额变化 → 按统一策略推送通知（面板优先，回退企业微信）。
 
 ## 支持的站点类型
 
@@ -11,6 +11,7 @@ AI 公益站 / 中转站**自动登录与每日签到**脚本（Python 3，支�
 | --- | --- | --- | --- |
 | `sub2api` | sub2api 系（含各公益站定制分支） | ✅ 已验证 | **星驰API公益站**（api.xingchiapi.com）即此家族，已逐一核对接口并实测 |
 | `newapi` | new-api / Veloera / one-api 系 | 🧪 实验性 | 该家族站点众多，首次使用请先 `--dry-run` 验证 |
+| `teleagent` | TeleAgent 星辰超级智能体 | ✅ | 积分福利社「每日领取」；X-Token 鉴权；领取静默幂等，靠前后状态复核确认，无证据不报成功 |
 
 > 每个适配器可服务任意多个同家族站点（改 `base_url` 即可）。
 > 新增其它家族的站点只需实现一个新的适配器类，见 [docs/add-new-site.md](docs/add-new-site.md)。
@@ -35,6 +36,8 @@ sub2api 系站点的登录接口在服务端校验人机验证（Cloudflare Turn
 4. 把值填进 `config.json`（本地）或青龙环境变量 `TSS_CONFIG_JSON`（面板）。
 
 > 有的站点可能不在 Local Storage 存 refresh_token，可改从：F12 → Network（网络）→ 勾选 Preserve log → 重新登录一次 → `login` 请求 → Response（响应）→ 复制 `data.refresh_token`。
+
+**teleagent 站点取 token**（无自动续期，过期重抓）：F12 → Application → Cookies → `x-token`，整串 cookie 直接粘进来也行（脚本自动抽取）。token 数天过期一次，报「X-Token 无效或已过期」时重抓更新配置即可。
 
 注意：
 
@@ -67,23 +70,26 @@ python3 main.py
 
 | 位置 | 字段 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` |
+| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` / `teleagent` |
 | | `name` |  | 显示名称（默认取 type） |
-| | `base_url` | ✅ | 站点根地址，如 `https://api.xingchiapi.com` |
+| | `base_url` | ✅ | 站点根地址，如 `https://api.xingchiapi.com`（teleagent 固定为官方域名即可） |
 | | `enabled` |  | `false` 时跳过该站点 |
 | | `lottery` |  | sub2api：签到后自动抽奖（默认 false） |
 | | `blind_box` |  | sub2api：自动开盲盒（默认 false） |
+| | `api_base` / `app_version` / `verify_delays` |  | teleagent：接口前缀 / 客户端版本号 / 领取后复核等待秒数（默认 0.8/1.8/3.0） |
 | | `*_path` |  | 接口路径覆盖（站点改版时无需改代码，如 `checkin_path`、`login_path`） |
 | `sites[].accounts[]` | `email` / `username` | ✅* | 账号（sub2api 用 email；newapi 用 username） |
 | | `password` | ✅* | 密码（无验证码站点可用） |
 | | `refresh_token` | ✅* | sub2api 推荐，见上文「获取 Token」 |
 | | `access_token` | ✅* | sub2api 备用 |
-| `notify` | `wecom_webhooks` |  | 企业微信群机器人 webhook 地址数组（也可用旧字段 `wecom_webhook` 单个） |
+| | `token` | ✅* | teleagent 的 X-Token（可粘整串 cookie） |
+| `notify` | `mode` |  | 推送策略：`panel_first`（默认，面板优先失败回退企业微信）/ `all`（两者都推）/ `custom_only`（只用企业微信），见「消息推送策略」 |
+| | `wecom_webhooks` |  | 企业微信群机器人 webhook 地址数组（也可用旧字段 `wecom_webhook` 单个） |
 | | `qinglong_notify` |  | 是否走青龙面板通知，默认 `true`（仅在青龙环境生效） |
 | | `notify_on_success` / `notify_on_failure` |  | 是否在全部成功/存在失败时推送，默认都 `true` |
 | `request` | `timeout` / `retries` |  | 请求超时（秒）与网络错误重试次数，默认 30 / 2 |
 
-\* `email+password` 与 `refresh_token` / `access_token` 至少配置其一。
+\* "email+password" 与 "refresh_token / access_token / token" 至少配置其一。
 
 ### 环境变量
 
@@ -106,10 +112,22 @@ python3 main.py
 4. **配置账号**（二选一）：
    - **推荐**：面板「环境变量」新建 `TSS_CONFIG_JSON`，值为完整配置 JSON（与 `config.json` 内容一致，一行即可）；
    - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）。
-5. **通知**：默认走青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配置你想要的渠道即可；同时也可以配置 `wecom_webhooks` 直推企业微信群机器人，两者互不冲突。
+5. **通知**：默认 `panel_first`——先用青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配好任一渠道即可；面板没配渠道时自动回退 `wecom_webhooks`。想两处同时推送改 `notify.mode: "all"`。详见下节。
 6. **验证**：手动点一次任务的「运行」，查看日志。
 
 > 时区提示：签到按站点服务器时区（星驰为 Asia/Shanghai）每日重置；青龙容器默认时区若为 UTC，请把 cron 对应前移 8 小时（如 `30 0 * * *`）。
+
+## 消息推送策略（全项目统一）
+
+所有站点适配器共用一套推送链路，由 `notify.mode` 控制（默认 `panel_first`）：
+
+| mode | 行为 |
+| --- | --- |
+| `panel_first`（默认） | 先走青龙面板通知（面板「通知设置」配任意渠道）；未装 notify.py / 未配渠道 / 调用失败时，自动回退企业微信 webhook，同一事件只推一处 |
+| `all` | 青龙面板 + 企业微信同时推送（两处都发） |
+| `custom_only` | 只用企业微信 webhook，完全绕过面板通知 |
+
+检测逻辑：青龙面板可用性的判定是「存在 notify.py **且**配了任一渠道（TG_BOT_TOKEN、QYWX_KEY、PUSH_KEY 等 23 个环境变量之一）」，避免 sendNotify 往任务日志里写「无推送渠道」噪音；本地运行无 notify.py 时自动跳过。
 
 ## 消息推送示例
 
@@ -143,12 +161,13 @@ transfer-station-signin/
 ├── sites/
 │   ├── base.py              # 站点适配器基类（模板流程）
 │   ├── sub2api.py           # sub2api 系（星驰API公益站等）
-│   └── newapi.py            # new-api / Veloera 系（实验性）
+│   ├── newapi.py            # new-api / Veloera 系（实验性）
+│   └── teleagent.py         # TeleAgent 星辰积分福利社
 ├── notifier/
 │   ├── wecom.py             # 企业微信群机器人 webhook
-│   └── qinglong.py          # 青龙面板 sendNotify 适配
+│   └── qinglong.py          # 青龙面板 sendNotify 适配（含渠道探测）
 ├── tests/
-│   ├── mock_server.py       # 本地 mock 站点
+│   ├── mock_server.py       # 本地 mock 站点（sub2api/newapi/teleagent/webhook）
 │   └── test_smoke.py        # 端到端冒烟测试（python tests/test_smoke.py）
 └── docs/
     └── add-new-site.md      # 新增站点指南
@@ -157,9 +176,12 @@ transfer-station-signin/
 ## 常见问题
 
 - **登录失败: 站点开启了人机验证…**：站点开了 Turnstile/腾讯验证码，账号密码模式不可用，改配置 `refresh_token`（见上文）。
-- **`TOKEN_EXPIRED` / 401**：access_token 过期属正常（脚本会先尝试自动续期）；若 refresh token 也失效（`REFRESH_TOKEN_INVALID`），重新抓一次（浏览器登录 → F12 → login 响应 → `data.refresh_token`）。
+- **`TOKEN_EXPIRED` / 401**：access_token 过期属正常（脚本会先尝试自动续期）；若 refresh token 也失效（`REFRESH_TOKEN_INVALID`），重新抓一次（浏览器登录 → F12 → Local Storage → `refresh_token`）。
 - **`turnstile verification failed`**：说明站点开启了验证码且你配置的是密码模式，同上处理。
-- **签到返回字段变化（站点改版）**：sub2api 适配器所有接口路径均可通过站点配置 `*_path` 覆盖，无需改代码。
+- **teleagent 报「X-Token 无效或已过期」**：正常现象，token 数天过期一次，到网页重新抓 x-token 更新配置即可（无自动续期机制）。
+- **teleagent 报「领取请求已受理但复核未见生效」**：领取接口静默幂等、无明确回执，脚本坚持无证据不报成功；稍后重跑一次，若已领会报「今日已领」。
+- **签到返回字段变化（站点改版）**：各适配器所有接口路径均可通过站点配置 `*_path` 覆盖，无需改代码。
+- **通知没收到**：默认 `panel_first`——检查青龙「通知设置」是否配了渠道；没配则自动回退企业微信 webhook（需配置 `wecom_webhooks`）；日志里会打印每轮的策略判定。
 - **限流**：登录接口一般限 20 次/分钟，本脚本每日 1~2 次调用，正常使用不会触发。
 - **多账号**：一个站点 `accounts` 数组里放多个对象即可，通知会汇总所有账号。
 

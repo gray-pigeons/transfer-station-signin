@@ -11,12 +11,14 @@ import logging
 from sites.base import BaseSite, CheckinResult, SiteError, mask_account
 from sites.newapi import NewApiSite
 from sites.sub2api import Sub2ApiSite
+from sites.teleagent import TeleAgentSite
 
 logger = logging.getLogger("tss")
 
 SITE_REGISTRY = {
     Sub2ApiSite.site_type: Sub2ApiSite,
     NewApiSite.site_type: NewApiSite,
+    TeleAgentSite.site_type: TeleAgentSite,
 }
 
 

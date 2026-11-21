@@ -26,10 +26,16 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tests.mock_server import NewApiMock, Sub2ApiMock  # noqa: E402
+from tests.mock_server import (  # noqa: E402
+    NewApiMock,
+    Sub2ApiMock,
+    TeleAgentMock,
+    WebhookCaptureMock,
+)
 
 import main as main_module  # noqa: E402
 from core.runner import run  # noqa: E402
+from notifier import send_all  # noqa: E402
 
 
 def make_config(base_url, account, site_extra=None):
@@ -214,6 +220,111 @@ def test_newapi_flow():
         mock.stop()
 
 
+def make_teleagent_config(api_base, account, site_extra=None):
+    site = {
+        "type": "teleagent",
+        "name": "Mock TeleAgent",
+        "base_url": "https://agent.teleai.com.cn",
+        "api_base": api_base,
+        "verify_delays": [0.05, 0.1],
+        "accounts": [account],
+    }
+    site.update(site_extra or {})
+    return {"sites": [site], "request": {"timeout": 10, "retries": 1}}
+
+
+def test_teleagent_flow():
+    mock = TeleAgentMock()
+    api_base = mock.start()
+    try:
+        cfg = make_teleagent_config(api_base, {"name": "主号", "token": mock.token})
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok, "teleagent 首次执行应成功: {0}".format(result.message)
+        assert "本次 +5 积分" in result.message, result.message
+        assert "本期已领 4 天" in result.message, result.message
+        assert result.reward == "+5 积分", result.reward
+        assert result.balance == "120 积分", result.balance
+
+        # 第二次运行：领取接口静默幂等，靠状态判定为已领
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok and "今日已领过" in result.message, result.message
+        assert "累计 20 积分" in result.message, result.message
+        return "teleagent 全流程 + 静默幂等判定 OK"
+    finally:
+        mock.stop()
+
+
+def test_teleagent_invalid_token():
+    mock = TeleAgentMock()
+    api_base = mock.start()
+    try:
+        cfg = make_teleagent_config(
+            api_base, {"name": "主号", "token": "totally-wrong-token"}
+        )
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert not result.ok, "错误 token 应失败"
+        assert "X-Token" in result.message, result.message
+        return "teleagent 无效 token 报错清晰 OK"
+    finally:
+        mock.stop()
+
+
+def test_teleagent_v2_fallback():
+    mock = TeleAgentMock()
+    mock.v2_broken = True
+    api_base = mock.start()
+    try:
+        cfg = make_teleagent_config(api_base, {"name": "主号", "token": mock.token})
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok, "v2 异常时应兑底 v3: {0}".format(result.message)
+        assert "本次 +5 积分" in result.message, result.message
+        return "teleagent v2兑底v3 OK"
+    finally:
+        mock.stop()
+
+
+def test_teleagent_full_headers():
+    mock = TeleAgentMock()
+    mock.require_full_headers = True
+    api_base = mock.start()
+    try:
+        cfg = make_teleagent_config(api_base, {"name": "主号", "token": mock.token})
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok, "精简头被拒时应自动换全量头: {0}".format(result.message)
+        assert "本次 +5 积分" in result.message, result.message
+        return "teleagent 全量头自适应 OK"
+    finally:
+        mock.stop()
+
+
+def test_notify_panel_first_fallback():
+    # 本地无青龙 notify → 面板优先策略应自动回退企业微信，且不重复推送
+    hook = WebhookCaptureMock()
+    url = hook.start()
+    try:
+        cfg = {
+            "notify": {"mode": "panel_first", "wecom_webhooks": [url]}
+        }
+        results = send_all(cfg, "测试标题", "测试内容")
+        channel_ok = [ch for ch, ok, _ in results if ok]
+        assert channel_ok and channel_ok[0].startswith("企业微信"), results
+        assert not any(ok for ch, ok, _ in results if "青龙" in ch), results
+        assert len(hook.requests) == 1, "panel_first 不应重复推送, {0}".format(
+            len(hook.requests)
+        )
+        payload = hook.requests[0]["json"]
+        assert payload["msgtype"] == "markdown", payload
+        assert "测试标题" in payload["markdown"]["content"], payload
+        return "通知面板优先回退 OK"
+    finally:
+        hook.stop()
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -223,6 +334,11 @@ def main():
         ("dry-run", test_dry_run),
         ("main 入口", test_main_entry),
         ("newapi 适配器", test_newapi_flow),
+        ("teleagent 签到全流程", test_teleagent_flow),
+        ("teleagent 无效token", test_teleagent_invalid_token),
+        ("teleagent v2兑底v3", test_teleagent_v2_fallback),
+        ("teleagent 全量头自适应", test_teleagent_full_headers),
+        ("通知面板优先回退", test_notify_panel_first_fallback),
     ]
     failures = []
     for name, func in cases:
