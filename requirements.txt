@@ -1,1 +1,3 @@
 requests>=2.25.0
+# sheapi 站点（图形验证码自动识别）需要；只用 sub2api/newapi/teleagent 可不装
+ddddocr>=1.4.11

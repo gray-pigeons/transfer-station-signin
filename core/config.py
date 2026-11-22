@@ -104,7 +104,7 @@ def validate(cfg):
         site_type = str(site.get("type") or "").strip()
         if not site_type:
             issues.append(
-                "{0}: 缺少 type 字段（如 sub2api / newapi / teleagent）".format(label)
+                "{0}: 缺少 type 字段（如 sub2api / newapi / teleagent / sheapi）".format(label)
             )
             continue
         token_env = str(site.get("token_env") or "").strip()
@@ -116,6 +116,11 @@ def validate(cfg):
         ).strip():
             # teleagent 固定官方域名，base_url 可省略
             site["base_url"] = "https://agent.teleai.com.cn"
+        if site_type == "sheapi" and not str(
+            site.get("base_url") or ""
+        ).strip():
+            # sheapi 同样固定官方域名
+            site["base_url"] = "https://www.sheapi.top"
         if not str(site.get("base_url") or "").strip():
             issues.append("{0}: 缺少 base_url".format(label))
         accounts = site.get("accounts")

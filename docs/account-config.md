@@ -104,6 +104,31 @@
 
 该适配器为实验性，首次使用建议先 `python3 main.py --dry-run --site newapi` 验证。
 
+### 4. `sheapi`（SheApi，图形验证码自动识别）
+
+```json
+{
+  "type": "sheapi",
+  "name": "SheApi",
+  "accounts": [
+    { "username": "your-name", "password": "your-password" }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `username` | ✅ | 用户名 |
+| `password` | ✅ | 密码 |
+
+**特点**（与其他站点的关键差异）：
+
+- 该站登录与签到均强制**图形验证码**，适配器用 `ddddocr` OCR 自动识别（需装依赖：
+  `pip3 install ddddocr`；青龙：依赖管理 → Python3 → 添加）；
+- 登录成功后 refresh cookie 自动持久化到 `state.json`，**30 天内免登录**（无需配置任何 token）；
+- OCR 偶发识别失败会自动重拉验证码重试（默认 3 次，站点配置 `captcha_retries` 可调）；
+- 站点级可选配置：`quota_per_unit`（默认 500000，余额换算）、`captcha_retries`、`*_path`。
+
 ## 环境变量方式（不放 JSON 里的账号）
 
 不想把 token 写进配置 JSON 时，可以用环境变量（teleagent 专属，青龙「环境变量」新建）：

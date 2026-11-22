@@ -12,6 +12,7 @@ AI 公益站 / 中转站**自动登录与每日签到**脚本（Python 3，支�
 | `sub2api` | sub2api 系（含各公益站定制分支） | ✅ 已验证 | **星驰API公益站**（api.xingchiapi.com）即此家族，已逐一核对接口并实测 |
 | `newapi` | new-api / Veloera / one-api 系 | 🧪 实验性 | 该家族站点众多，首次使用请先 `--dry-run` 验证 |
 | `teleagent` | TeleAgent 星辰超级智能体 | ✅ | 积分福利社「每日领取」；X-Token 鉴权；领取静默幂等，靠前后状态复核确认，无证据不报成功 |
+| `sheapi` | SheApi（new-api 自定义前端分叉） | ✅ 已验证 | 账号密码+图形验证码 OCR 自动登录/签到；refresh cookie 30 天免登录；需装 `ddddocr` |
 
 > 每个适配器可服务任意多个同家族站点（改 `base_url` 即可）。
 > 新增其它家族的站点只需实现一个新的适配器类，见 [docs/add-new-site.md](docs/add-new-site.md)。
@@ -53,6 +54,8 @@ sub2api 系站点的登录接口在服务端校验人机验证（Cloudflare Turn
 git clone https://github.com/gray-pigeons/transfer-station-signin.git
 cd transfer-station-signin
 pip3 install -r requirements.txt
+# 只用 sub2api/newapi/teleagent 时可只装: pip3 install requests
+# （sheapi 站点的图形验证码自动识别需要 ddddocr，含 onnxruntime 约 50MB）
 
 # 1. 复制示例配置并填入你的账号
 cp config.example.json config.json
@@ -71,7 +74,7 @@ python3 main.py
 
 | 位置 | 字段 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` / `teleagent` |
+| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` / `teleagent` / `sheapi` |
 | | `name` |  | 显示名称（默认取 type） |
 | | `base_url` | ✅ | 站点根地址，如 `https://api.xingchiapi.com`（teleagent 固定为官方域名即可） |
 | | `enabled` |  | `false` 时跳过该站点 |
@@ -108,7 +111,7 @@ python3 main.py
 
 ## 青龙面板部署
 
-1. **安装依赖**：面板「依赖管理」→ Python3 → 添加 `requests`。
+1. **安装依赖**：面板「依赖管理」→ Python3 → 添加 `requests`；配置了 sheapi 站点再添加 `ddddocr`（含 onnxruntime 约 50MB，装得慢属正常）。
 2. **拉取仓库**（含私有仓库认证的完整步骤）👉 **[青龙面板拉取私有仓库指南](docs/qinglong-private-repo.md)**
    - 要点：GitHub 建 Fine-grained 只读 Token → 订阅管理创建订阅（仓库类型=**私有仓库**、拉取方式=**用户名密码/Token**、链接不嵌 token）→ 运行订阅验证。
 3. **创建定时任务（只需注册入口脚本 main.py 一个任务）**：
@@ -178,12 +181,13 @@ transfer-station-signin/
 │   ├── base.py              # 站点适配器基类（模板流程）
 │   ├── sub2api.py           # sub2api 系（星驰API公益站等）
 │   ├── newapi.py            # new-api / Veloera 系（实验性）
-│   └── teleagent.py         # TeleAgent 星辰积分福利社
+│   ├── teleagent.py         # TeleAgent 星辰积分福利社
+│   └── sheapi.py            # SheApi（图形验证码 OCR 自动登录签到）
 ├── notifier/
 │   ├── wecom.py             # 企业微信群机器人 webhook
 │   └── qinglong.py          # 青龙面板 sendNotify 适配（含渠道探测）
 ├── tests/
-│   ├── mock_server.py       # 本地 mock 站点（sub2api/newapi/teleagent/webhook）
+│   ├── mock_server.py       # 本地 mock 站点（sub2api/newapi/teleagent/sheapi/webhook）
 │   └── test_smoke.py        # 端到端冒烟测试（python tests/test_smoke.py）
 └── docs/
     ├── account-config.md    # 账号配置指南（accounts 与环境变量）
@@ -206,6 +210,8 @@ transfer-station-signin/
 - **teleagent 报「领取请求已受理但复核未见生效」**：领取接口静默幂等、无明确回执，脚本坚持无证据不报成功；稍后重跑一次，若已领会报「今日已领」。
 - **签到返回字段变化（站点改版）**：各适配器所有接口路径均可通过站点配置 `*_path` 覆盖，无需改代码。
 - **通知没收到**：默认 `panel_first`——检查青龙「通知设置」是否配了渠道；没配则自动回退企业微信 webhook（需配置 `wecom_webhooks`）；日志里会打印每轮的策略判定。
+- **sheapi「验证码 N 次识别未成功」**：该站登录/签到强制图形验证码，OCR 自动识别偶发失败属正常，重跑一次即可（默认重试 3 次；可在站点配置 `captcha_retries` 调大）。
+- **`ModuleNotFoundError: ddddocr`**：用了 sheapi 站点但未装 OCR 依赖：`pip3 install ddddocr`（青龙：依赖管理 → Python3 → 添加）。
 - **限流**：登录接口一般限 20 次/分钟，本脚本每日 1~2 次调用，正常使用不会触发。
 - **多账号**：一个站点 `accounts` 数组里放多个对象即可，通知会汇总所有账号。
 

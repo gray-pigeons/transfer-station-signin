@@ -11,6 +11,7 @@ import os
 
 from sites.base import BaseSite, CheckinResult, SiteError, mask_account
 from sites.newapi import NewApiSite
+from sites.sheapi import SheApiSite
 from sites.sub2api import Sub2ApiSite
 from sites.teleagent import TeleAgentSite, accounts_from_env
 
@@ -19,6 +20,7 @@ logger = logging.getLogger("tss")
 SITE_REGISTRY = {
     Sub2ApiSite.site_type: Sub2ApiSite,
     NewApiSite.site_type: NewApiSite,
+    SheApiSite.site_type: SheApiSite,
     TeleAgentSite.site_type: TeleAgentSite,
 }
 

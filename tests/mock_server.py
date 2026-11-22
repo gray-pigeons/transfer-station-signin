@@ -659,3 +659,346 @@ class WebhookCaptureMock(object):
                 self.wfile.write(body)
 
         return Handler
+
+
+class SheApiMock(object):
+    """SheApi（new-api 自定义前端分叉）最小模拟站点。
+
+    - 登录/签到均强制图形验证码（无 captcha 参数返回「图形验证码不能为空」，
+      错误答案返回「图形验证码错误或已过期」——与真实站点一致）；
+    - 验证码图片用 PIL 画白底数字（供 ddddocr 真实识别，无 Pillow 时自动跳过）；
+    - 登录成功 Set-Cookie 下发 refresh session（30 天语义）；
+    - ``fail_first_n``：前 N 次签到验证码提交强制判错，用于驱动 OCR 重试逻辑。
+    """
+
+    def __init__(self):
+        self.username = "sheapi-user"
+        self.password = "sp-pass-123"
+        self.user_id = 7518
+        self.quota = 500000          # $1.00
+        self.checkin_quota = 121350    # $0.2427（对齐实测）
+        self.claimed = False
+        self.checkin_count = 0
+        self.total_quota = 0
+        self.fail_first_n = 0
+        self._submit_count = 0
+        self._access_counter = 0
+        self._session_value = "mock-refresh-sess-1"
+        self._captchas = {}           # id -> code
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="0.0.0.0", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://127.0.0.1:{0}".format(
+            self._server.server_address[1]
+        )
+        return self.base_url
+
+    def stop(self):
+        pass
+
+    def _new_access_token(self):
+        self._access_counter += 1
+        return "mock-sheapi-access-{0}".format(self._access_counter)
+
+    def _new_captcha(self):
+        import base64
+        import io
+        import random
+
+        code = "{0:04d}".format(random.randint(1000, 9999))
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+
+            image = Image.new("RGB", (120, 40), (245, 245, 245))
+            draw = ImageDraw.Draw(image)
+            # 用大号 truetype 字体（OCR 识别率高；PIL 默认 tiny 字体识别率低）
+            font = None
+            for candidate in (
+                "C:\\Windows\\Fonts\\arial.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+            ):
+                try:
+                    font = ImageFont.truetype(candidate, 28)
+                    break
+                except Exception:  # noqa: BLE001 平台无该字体
+                    continue
+            for i, ch in enumerate(code):
+                if font:
+                    draw.text((10 + i * 28, 6), ch, fill=(20, 20, 20), font=font)
+                else:
+                    draw.text((10 + i * 28, 6), ch, fill=(20, 20, 20))
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            image_b64 = "data:image/png;base64," + base64.b64encode(
+                buf.getvalue()
+            ).decode("ascii")
+        except ImportError:
+            # 无 Pillow 时退化为「答案即图片」的伪验证码（测试用注入路径）
+            image_b64 = "data:image/png;base64," + base64.b64encode(
+                code.encode("ascii")
+            ).decode("ascii")
+        import uuid
+
+        captcha_id = str(uuid.uuid4())
+        self._captchas[captcha_id] = code
+        return captcha_id, image_b64
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, payload, set_cookie=None):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                if set_cookie:
+                    self.send_header("Set-Cookie", set_cookie)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _read_json(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    return json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    return {}
+
+            def _bearer(self):
+                auth = self.headers.get("Authorization") or ""
+                expected = "Bearer " + ("mock-sheapi-access-{0}".format(mock._access_counter))
+                return bool(mock._access_counter) and auth == expected
+
+            def _cookie_ok(self):
+                cookie = self.headers.get("Cookie") or ""
+                return "sheapi_refresh=" + mock._session_value in cookie
+
+            def do_GET(self):
+                path, _, query = self.path.partition("?")
+                params = {}
+                for part in query.split("&"):
+                    if "=" in part:
+                        k, _, v = part.partition("=")
+                        params[k] = v
+                if path == "/api/captcha":
+                    scene = params.get("scene", "login")
+                    captcha_id, image_b64 = mock._new_captcha()
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "data": {
+                                "captcha_id": captcha_id,
+                                "image": image_b64,
+                                "expires_in": 300,
+                                "scene": scene,
+                            },
+                        },
+                    )
+                elif path == "/api/user/checkin":
+                    if not self._bearer():
+                        self._send(
+                            401,
+                            {
+                                "code": "AUTH_UNAUTHORIZED",
+                                "message": "Unauthorized, invalid access token",
+                                "success": False,
+                            },
+                        )
+                        return
+                    month = params.get("month", "")
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "data": {
+                                "enabled": True,
+                                "max_quota": 250000,
+                                "min_quota": 50000,
+                                "stats": {
+                                    "checked_in_today": mock.claimed,
+                                    "checkin_count": mock.checkin_count,
+                                    "records": [],
+                                    "total_checkins": mock.checkin_count,
+                                    "total_quota": mock.total_quota,
+                                },
+                            },
+                        },
+                    )
+                elif path == "/api/user/self":
+                    if not self._bearer():
+                        self._send(
+                            401,
+                            {
+                                "code": "AUTH_UNAUTHORIZED",
+                                "message": "Unauthorized, invalid access token",
+                                "success": False,
+                            },
+                        )
+                        return
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "data": {
+                                "id": mock.user_id,
+                                "username": mock.username,
+                                "quota": mock.quota,
+                                "used_quota": 0,
+                            },
+                        },
+                    )
+                else:
+                    self._send(404, {"success": False, "message": "not found"})
+
+            def do_POST(self):
+                path, _, _query = self.path.partition("?")
+                body = self._read_json()
+                if path == "/api/user/login":
+                    captcha_ok = (
+                        body.get("captcha_id") in mock._captchas
+                        and body.get("captcha_code")
+                        == mock._captchas.get(body.get("captcha_id"))
+                    )
+                    if not body.get("captcha_id") or not body.get("captcha_code"):
+                        self._send(
+                            200,
+                            {"success": False, "message": "图形验证码不能为空"},
+                        )
+                        return
+                    if not captcha_ok:
+                        self._send(
+                            200,
+                            {"success": False, "message": "图形验证码错误或已过期"},
+                        )
+                        return
+                    if (
+                        body.get("username") == mock.username
+                        and body.get("password") == mock.password
+                    ):
+                        token = mock._new_access_token()
+                        self._send(
+                            200,
+                            {
+                                "success": True,
+                                "message": "",
+                                "data": {
+                                    "access_token": token,
+                                    "access_expires_at": 1795320671,
+                                    "token_type": "Bearer",
+                                    "session": {
+                                        "sid": "s1",
+                                        "expires_at": 1797909303,
+                                    },
+                                    "user": {
+                                        "id": mock.user_id,
+                                        "username": mock.username,
+                                        "quota": mock.quota,
+                                    },
+                                },
+                            },
+                            set_cookie="sheapi_refresh={0}; Path=/; HttpOnly".format(
+                                mock._session_value
+                            ),
+                        )
+                    else:
+                        self._send(
+                            200,
+                            {"success": False, "message": "用户名或密码错误"},
+                        )
+                elif path == "/api/user/auth/refresh":
+                    if not self._cookie_ok():
+                        self._send(
+                            401,
+                            {
+                                "code": "AUTH_UNAUTHORIZED",
+                                "message": "Unauthorized, invalid access token",
+                                "success": False,
+                            },
+                        )
+                        return
+                    token = mock._new_access_token()
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "data": {
+                                "access_token": token,
+                                "access_expires_at": 1795320671,
+                                "token_type": "Bearer",
+                                "session": {
+                                    "sid": "s1",
+                                    "expires_at": 1797909303,
+                                },
+                                "user": {
+                                    "id": mock.user_id,
+                                    "username": mock.username,
+                                    "quota": mock.quota,
+                                },
+                            },
+                        },
+                    )
+                elif path == "/api/user/checkin":
+                    if not self._bearer():
+                        self._send(
+                            401,
+                            {
+                                "code": "AUTH_UNAUTHORIZED",
+                                "message": "Unauthorized, invalid access token",
+                                "success": False,
+                            },
+                        )
+                        return
+                    if not body.get("captcha_id") or not body.get("captcha_code"):
+                        self._send(
+                            200,
+                            {"success": False, "message": "图形验证码不能为空"},
+                        )
+                        return
+                    mock._submit_count += 1
+                    captcha_ok = (
+                        body.get("captcha_id") in mock._captchas
+                        and body.get("captcha_code")
+                        == mock._captchas.get(body.get("captcha_id"))
+                    )
+                    forced_fail = mock._submit_count <= mock.fail_first_n
+                    if not captcha_ok or forced_fail:
+                        self._send(
+                            200,
+                            {"success": False, "message": "图形验证码错误或已过期"},
+                        )
+                        return
+                    if mock.claimed:
+                        self._send(
+                            200,
+                            {"success": False, "message": "今日已签到，请勿重复签到"},
+                        )
+                        return
+                    mock.claimed = True
+                    mock.checkin_count += 1
+                    mock.quota += mock.checkin_quota
+                    mock.total_quota += mock.checkin_quota
+                    self._send(
+                        200,
+                        {
+                            "success": True,
+                            "message": "",
+                            "data": {"quota": mock.checkin_quota},
+                        },
+                    )
+                else:
+                    self._send(404, {"success": False, "message": "not found"})
+
+        return Handler

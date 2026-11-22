@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from tests.mock_server import (  # noqa: E402
     NewApiMock,
+    SheApiMock,
     Sub2ApiMock,
     TeleAgentMock,
     WebhookCaptureMock,
@@ -614,6 +615,98 @@ def test_standalone_helper_guard():
     return "_standalone.py 误注册运行无害退出 OK"
 
 
+def _sheapi_deps_ready():
+    """sheapi 测试依赖 ddddocr（真 OCR）与 Pillow（画验证码图），缺任一则跳过。"""
+    try:
+        import ddddocr  # noqa: F401
+        import PIL  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def make_sheapi_config(base_url, account, site_extra=None):
+    site = {
+        "type": "sheapi",
+        "name": "Mock SheApi 站",
+        "base_url": base_url,
+        "accounts": [account],
+    }
+    site.update(site_extra or {})
+    return {"sites": [site], "request": {"timeout": 10, "retries": 1}}
+
+
+def test_sheapi_flow():
+    """sheapi 全流程：密码登录(OCR验证码)→签到→余额；第二次运行免登录直接签到。"""
+    if not _sheapi_deps_ready():
+        return "跳过（缺 ddddocr/Pillow 依赖，不影响其它用例）"
+    mock = SheApiMock()
+    base_url = mock.start()
+    try:
+        state_path = fresh_state_dir()
+        cfg = make_sheapi_config(
+            base_url, {"username": mock.username, "password": mock.password}
+        )
+        results = run(cfg, state_path=state_path)
+        result = results[0]
+        assert result.ok, "sheapi 首次执行应成功: {0}".format(result.message)
+        assert "签到成功" in result.message, result.message
+        assert result.reward == "$0.24", "签到奖励应换算美元: {0}".format(result.reward)
+        assert result.balance == "$1.00 → $1.24", (
+            "余额应展示前后对比（含签到奖励）: {0}".format(result.balance)
+        )
+
+        # 第二次运行：走 state 里的 refresh cookie 续期，不再验证码登录
+        results = run(cfg, state_path=state_path)
+        result = results[0]
+        assert result.ok and "今日已签到" in result.message, result.message
+        assert "累计 1 天" in result.message, result.message
+        return "sheapi 全流程（登录+OCR签到+refresh续期） OK"
+    finally:
+        mock.stop()
+
+
+def test_sheapi_captcha_retry():
+    """签到验证码识别错误/判错时自动重拉重试（fail_first_n=2 仍能签到成功）。"""
+    if not _sheapi_deps_ready():
+        return "跳过（缺 ddddocr/Pillow 依赖，不影响其它用例）"
+    mock = SheApiMock()
+    mock.fail_first_n = 2
+    base_url = mock.start()
+    try:
+        cfg = make_sheapi_config(
+            base_url,
+            {"username": mock.username, "password": mock.password},
+            site_extra={"captcha_retries": 3},
+        )
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert result.ok and "签到成功" in result.message, result.message
+        assert mock.claimed, "重试后应真实签到"
+        return "sheapi 验证码重试逻辑 OK"
+    finally:
+        mock.stop()
+
+
+def test_sheapi_bad_password():
+    """错误密码 → 登录失败报错清晰（不误报成功）。"""
+    if not _sheapi_deps_ready():
+        return "跳过（缺 ddddocr/Pillow 依赖，不影响其它用例）"
+    mock = SheApiMock()
+    base_url = mock.start()
+    try:
+        cfg = make_sheapi_config(
+            base_url, {"username": mock.username, "password": "wrong-pass"}
+        )
+        results = run(cfg, state_path=fresh_state_dir())
+        result = results[0]
+        assert not result.ok, "错误密码应失败"
+        assert "登录失败" in result.message, result.message
+        return "sheapi 错误密码报错清晰 OK"
+    finally:
+        mock.stop()
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -636,6 +729,9 @@ def main():
         ("青龙通知两形态", test_qinglong_notify_variants),
         ("面板通知超时回退", test_notify_timeout_fallback),
         ("辅助模块误注册防护", test_standalone_helper_guard),
+        ("sheapi 全流程", test_sheapi_flow),
+        ("sheapi 验证码重试", test_sheapi_captcha_retry),
+        ("sheapi 错误密码", test_sheapi_bad_password),
     ]
     failures = []
     for name, func in cases:
