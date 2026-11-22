@@ -55,7 +55,9 @@ def send_all(cfg, title, content):
             results.append(("青龙面板通知", True, detail))
             panel_ok = True
         elif mode == "panel_first":
-            logger.info("青龙面板通知不可用（%s），按回退策略改用自定义渠道", detail)
+            logger.warning(
+                "青龙面板通知不可用（%s），按回退策略改用自定义渠道", detail
+            )
         else:  # all：面板失败也如实记录
             results.append(("青龙面板通知", False, detail))
 
@@ -68,9 +70,12 @@ def send_all(cfg, title, content):
             results.append(("企业微信机器人#{0}".format(index), ok, detail))
 
     if not results:
-        logger.info(
-            "本轮无可用推送渠道（mode=%s | 青龙面板: %s | 企业微信: 未配置），仅控制台输出",
+        logger.warning(
+            "[通知] 本轮未通过任何渠道推送（mode=%s | 青龙面板: %s | 企业微信: %s）。"
+            "走青龙面板请在「系统设置→通知设置」配置渠道；走企业微信请在 notify."
+            "wecom_webhooks 填入机器人地址",
             mode,
-            "启用" if panel_enabled else "停用",
+            "启用但未成功" if panel_enabled else "停用",
+            "未配置" if not webhooks else "已配置",
         )
     return results

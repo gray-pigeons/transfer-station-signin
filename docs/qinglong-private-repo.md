@@ -61,7 +61,7 @@ GitHub 建 Fine-grained Token（仅本仓库、Contents 只读）
 | 用户名 | `gray-pigeons` | 你的 GitHub 用户名 |
 | 密码/Token | 粘贴第 1 步生成的 `github_pat_...` | |
 | 定时规则 | `0 7 * * *`（示例） | 每天早上检查一次远端更新；也可留空只手动拉 |
-| 自动创建任务 | 勾选（如有该选项） | 识别 `main.py` 头部的 `# cron: 30 8 * * *` 注释自动建任务 |
+| 自动创建任务 | 可不勾 | 本项目只需注册 main.py 一个入口任务；勾了自动创建后若发现青龙把 sites/*.py 等其他脚本也建成了任务（系统通知「xxx.py -> 添加成功」），请删掉多余任务只留 main.py 的，或保持不勾手动建一条 |
 | 拉取前后执行脚本 | 留空 | 本项目无前置依赖命令（requests 在面板依赖管理里装） |
 
 > **为什么不在链接里嵌 token？**（形如 `https://<token>@github.com/...`）
@@ -73,8 +73,7 @@ GitHub 建 Fine-grained Token（仅本仓库、Contents 只读）
 1. 保存订阅后，点订阅条目的「**运行**」（或等待定时触发）
 2. 到「**脚本管理**」查看是否出现 `transfer-station-signin/` 目录
    （完整结构含 `main.py`、`core/`、`sites/`、`notifier/`、`tests/`、`docs/`）
-3. 若勾选了自动创建任务，「定时任务」里应出现对应任务；
-   没有的话手动新建：命令 `task transfer-station-signin/main.py`，定时如 `30 8 * * *`
+3. 若勾选了自动创建任务，「定时任务」里应出现任务；**检查只保留 main.py 一个入口任务**（多个并存会导致同一账号跑两遍、通知收两份），没有的话手动新建：命令 `task <仓库目录>/main.py`，定时如 `30 8 * * *`
 
 之后每次 GitHub 上有新提交，订阅触发 `git pull` 即可增量更新；
 项目中被 gitignore 的文件（`config.json`、`state.json`）不会被拉取覆盖，放心。

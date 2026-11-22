@@ -109,19 +109,18 @@ python3 main.py
 1. **安装依赖**：面板「依赖管理」→ Python3 → 添加 `requests`。
 2. **拉取仓库**（含私有仓库认证的完整步骤）👉 **[青龙面板拉取私有仓库指南](docs/qinglong-private-repo.md)**
    - 要点：GitHub 建 Fine-grained 只读 Token → 订阅管理创建订阅（仓库类型=**私有仓库**、拉取方式=**用户名密码/Token**、链接不嵌 token）→ 运行订阅验证。
-3. **创建定时任务**：
-   - 若订阅时启用了「自动创建任务」，脚本头部的 cron 注释（默认每天 08:30）会被识别自动建任务；
-   - 也可手动新建：命令 `task <仓库目录>/main.py`，定时规则如 `30 8 * * *`；
-   - 任务也可以单独指向某个适配器文件（如 `task <仓库目录>/sites/teleagent.py` 只跑 TeleAgent 站点）：适配器文件被直接运行时会复用 main.py 完整流程只执行该类型站点，命令行参数透传（如末尾加 `--dry-run`）；
+3. **创建定时任务（只需注册入口脚本 main.py 一个任务）**：
+   - 本项目**唯一需要注册的入口**是 `main.py`（一次跑配置里的全部站点），命令 `task <仓库目录>/main.py`，定时规则如 `30 8 * * *`；
+   - 「自动创建任务」说明：订阅拉取后青龙会按脚本头部的 `# new Env('任务名')` / `# cron:` 注释自动建任务。本项目只有 `main.py` 带标记；**如果发现青龙把 `sites/teleagent.py` 等其他 py 也建成了任务**（你会在系统通知里看到「teleagent.py -> 添加成功」之类），说明你的青龙版本对仓库脚本全建——**请到「定时任务」里删掉这些多余任务，只保留 main.py 的**（否则 main.py 和 teleagent.py 各自定时都会跑，同一账号签到执行两遍、通知也收两份）；也可以直接关掉订阅的「自动创建任务」改手动建一条 main.py 任务最省心；
+   - 任务也可以单独指向某个适配器文件（如 `task <仓库目录>/sites/teleagent.py` 只跑 TeleAgent 站点）：适配器文件被直接运行时会复用 main.py 完整流程只执行该类型站点，命令行参数透传（如末尾加 `--dry-run`）——**但与 main.py 任务二选一，别同时建**；
    - teleagent 还支持「极简模式」：**不配置 TSS_CONFIG_JSON、只建 `TELEAGENT_TOKEN` 环境变量**也能直接运行（自动构造最小配置，通知走 panel_first）。
-   ⚠️ 同一账号别同时建 main.py 和 sites/teleagent.py 两个任务（会跑两遍，签到幂等无害但通知会收两份）。
    > 订阅拉取后的实际目录名是 `<用户名>_<仓库名>_main`（如 `gray-pigeons_transfer-station-signin_main`），命令里的路径以此为准。
 4. **配置账号**（二选一）：
    - **推荐**：面板「环境变量」新建 `TSS_CONFIG_JSON`，值为完整配置 JSON（与 `config.json` 内容一致，一行即可）；
    - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）；
    - teleagent 的 token 可以不写在 JSON 里：另建环境变量 `TELEAGENT_TOKEN` 存 x-token，`TSS_CONFIG_JSON` 里 teleagent 站点配置 `"token_env": "TELEAGENT_TOKEN"` 即可（多账号支持，见「环境变量」节）。
-5. **通知**：默认 `panel_first`——先用青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配好任一渠道即可；面板没配渠道时自动回退 `wecom_webhooks`。想两处同时推送改 `notify.mode: "all"`。详见下节。
-6. **验证**：手动点一次任务的「运行」，查看日志。
+5. **通知**：默认 `panel_first`——先用青龙面板内置通知（`qinglong_notify: true`），在面板「系统设置 → 通知设置」里配好任一渠道即可（配好后面板自身的系统通知能发出，脚本通知也走同渠道）；面板没配渠道时自动回退 `wecom_webhooks`。想两处同时推送改 `notify.mode: "all"`。详见下节。
+6. **验证**：手动点一次任务的「运行」，查看日志；日志里的 `[通知]` 开头的行会写明检测到的渠道与推送结果，没收到推送时先看这几行。
 
 > 时区提示：签到按站点服务器时区（星驰为 Asia/Shanghai）每日重置；青龙容器默认时区若为 UTC，请把 cron 对应前移 8 小时（如 `30 0 * * *`）。
 
@@ -192,6 +191,9 @@ transfer-station-signin/
 
 ## 常见问题
 
+- **任务该注册几个脚本？**：只需要**一个入口任务**——`main.py`。青龙会把仓库里所有识别到的脚本建成任务时（系统通知「xxx.py -> 添加成功」），删掉多余任务只留 main.py 的；或关掉订阅的「自动创建任务」手动建。main.py 与 sites/*.py 任务并存会导致同一账号跑两遍。
+- **签到执行了两遍（main.py 跑了 teleagent，sites/teleagent.py 又跑一遍）**：两个独立定时任务各自触发所致。删掉其中一个任务（建议删 sites/teleagent.py 的，留 main.py 跑全部站点）。
+- **任务跑完没收到推送**：看任务日志里 `[通知]` 开头的行——①`检测到青龙通知渠道变量: QYWX_KEY...`说明面板渠道已注入，继续看调用是否成功；②`未找到青龙 notify 模块`说明 notify.py 位置异常（可用环境变量 `TSS_QINGLONG_NOTIFY_PATH` 指定路径）；③`本轮未通过任何渠道推送`且你确实没配面板渠道，则配 `notify.wecom_webhooks` 或在青龙「系统设置→通知设置」里配好渠道。
 - **`ModuleNotFoundError: No module named 'sites'`**：任务命令指到了 `sites/` 下的适配器文件，而代码是旧版本（适配器原本只能被 main.py 导入）。**请更新到最新代码（订阅重新拉取）**——现版本适配器文件可直接运行；推荐任务仍用 `main.py` 一次跑全部站点。
 - **登录失败: 站点开启了人机验证…**：站点开了 Turnstile/腾讯验证码，账号密码模式不可用，改配置 `refresh_token`（见上文）。
 - **`TOKEN_EXPIRED` / 401**：access_token 过期属正常（脚本会先尝试自动续期）；若 refresh token 也失效（`REFRESH_TOKEN_INVALID`），重新抓一次（浏览器登录 → F12 → Local Storage → `refresh_token`）。

@@ -492,6 +492,61 @@ def test_minimal_config_builder():
     return "极简模式配置构造 OK"
 
 
+def _write_fake_qinglong_notify(directory, variant):
+    """生成模拟青龙 notify.py 的临时文件，返回 (路径, 调用记录文件路径)。
+
+    variant=async_send_notify: 新版青龙形态（async sendNotify）；
+    variant=sync_send:          仅有同步 send() 的形态；
+    两种均把收到的 (title, content) 追加写入 calls 文件供断言。
+    """
+    calls_path = os.path.join(directory, "fake_notify_calls.txt")
+    if variant == "async_send_notify":
+        source = (
+            "import io\n\n"
+            "CALLS = {0!r}\n\n"
+            "async def sendNotify(title, content, env=None):\n"
+            "    with io.open(CALLS, 'a', encoding='utf-8') as fh:\n"
+            "        fh.write(title + '|' + content[:40] + chr(10))\n"
+        ).format(calls_path)
+    else:
+        source = (
+            "import io\n\n"
+            "CALLS = {0!r}\n\n"
+            "def send(title, content, env=None):\n"
+            "    with io.open(CALLS, 'a', encoding='utf-8') as fh:\n"
+            "        fh.write(title + '|' + content[:40] + chr(10))\n"
+        ).format(calls_path)
+    notify_path = os.path.join(directory, "notify.py")
+    with open(notify_path, "w", encoding="utf-8") as handle:
+        handle.write(source)
+    return notify_path, calls_path
+
+
+def test_qinglong_notify_variants():
+    """青龙 notify 两种形态（async sendNotify / 同步 send）都能被调用并完成推送。"""
+    old_override = os.environ.get("TSS_QINGLONG_NOTIFY_PATH")
+    for variant in ("async_send_notify", "sync_send"):
+        directory = tempfile.mkdtemp(prefix="tss_ql_notify_")
+        notify_path, calls_path = _write_fake_qinglong_notify(directory, variant)
+        try:
+            os.environ["TSS_QINGLONG_NOTIFY_PATH"] = notify_path
+            cfg = {"notify": {"mode": "panel_first"}}
+            results = send_all(cfg, "测试标题-{0}".format(variant), "测试内容")
+            ok_channels = [ch for ch, ok, _ in results if ok]
+            assert ok_channels and "青龙面板通知" in ok_channels[0], (
+                "{0}: {1}".format(variant, results)
+            )
+            with open(calls_path, "r", encoding="utf-8") as handle:
+                calls = handle.read()
+            assert "测试标题-{0}".format(variant) in calls, calls
+        finally:
+            if old_override is None:
+                os.environ.pop("TSS_QINGLONG_NOTIFY_PATH", None)
+            else:
+                os.environ["TSS_QINGLONG_NOTIFY_PATH"] = old_override
+    return "青龙通知 async/sync 两形态调用 OK"
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -511,6 +566,7 @@ def main():
         ("独立运行 teleagent.py", test_standalone_teleagent_run),
         ("独立运行 sub2api.py", test_standalone_sub2api_run),
         ("极简模式配置构造", test_minimal_config_builder),
+        ("青龙通知两形态", test_qinglong_notify_variants),
     ]
     failures = []
     for name, func in cases:
