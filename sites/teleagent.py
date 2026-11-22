@@ -30,14 +30,26 @@
     # 值示例（备注#token 格式，详见 accounts_from_env）:
     #   主号#eyJhbGciOi...
     #   小号#eyJhbGciOi...
+
+本文件也支持被直接运行（青龙任务可直接指向本文件，如
+``task <repo>/sites/teleagent.py``）：自动复用 main.py 完整流程只执行 teleagent
+站点；无任何配置来源时进入「仅 TELEAGENT_TOKEN」的极简模式。
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
+import sys
 import time
 import urllib.parse
 import uuid
+
+# 支持直接运行本文件（如青龙 task <repo>/sites/teleagent.py）：
+# 先把项目根目录补进 sys.path，保证包内导入可用
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from sites.base import BaseSite, SiteError
 
@@ -333,3 +345,18 @@ class TeleAgentSite(BaseSite):
         if isinstance(value, int):
             return "{0} 积分".format(value)
         return ""
+
+
+if __name__ == "__main__" and __package__ in (None, ""):
+    # 被直接运行（如青龙 task <repo>/sites/teleagent.py）时的入口：
+    # 复用 main.py 完整流程只执行 teleagent 站点；无任何配置来源时支持
+    # 仅凭 TELEAGENT_TOKEN 环境变量的极简模式（TELEAGENT_API_BASE 可选覆盖接口地址）
+    from sites import _standalone
+
+    sys.exit(
+        _standalone.run_standalone(
+            TeleAgentSite.site_type,
+            env_token="TELEAGENT_TOKEN",
+            site_extra={"api_base": os.environ.get("TELEAGENT_API_BASE")},
+        )
+    )

@@ -58,14 +58,15 @@ class Sub2ApiMock(object):
         self._server = None
         self.base_url = ""
 
-    def start(self, host="127.0.0.1", port=0):
+    def start(self, host="0.0.0.0", port=0):
         handler = self._build_handler()
+        # 说明: 个别 Windows 环境下（安全/过滤驱动）会黑洞「绑定到 127.0.0.1 的监听」的
+        # 入站连接（连接超时而非拒绝）；绑定 0.0.0.0 后经 127.0.0.1 访问不受影响，
+        # 因此 mock 默认绑定任意地址、URL 固定用 127.0.0.1 访问。
         self._server = _NoReuseHTTPServer((host, port), handler)
         thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         thread.start()
-        self.base_url = "http://{0}:{1}".format(
-            self._server.server_address[0], self._server.server_address[1]
-        )
+        self.base_url = "http://127.0.0.1:{0}".format(self._server.server_address[1])
         return self.base_url
 
     def stop(self):
@@ -364,14 +365,15 @@ class NewApiMock(object):
         self._server = None
         self.base_url = ""
 
-    def start(self, host="127.0.0.1", port=0):
+    def start(self, host="0.0.0.0", port=0):
         handler = self._build_handler()
+        # 说明: 个别 Windows 环境下（安全/过滤驱动）会黑洞「绑定到 127.0.0.1 的监听」的
+        # 入站连接（连接超时而非拒绝）；绑定 0.0.0.0 后经 127.0.0.1 访问不受影响，
+        # 因此 mock 默认绑定任意地址、URL 固定用 127.0.0.1 访问。
         self._server = _NoReuseHTTPServer((host, port), handler)
         thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         thread.start()
-        self.base_url = "http://{0}:{1}".format(
-            self._server.server_address[0], self._server.server_address[1]
-        )
+        self.base_url = "http://127.0.0.1:{0}".format(self._server.server_address[1])
         return self.base_url
 
     def stop(self):
@@ -517,14 +519,15 @@ class TeleAgentMock(object):
         self._server = None
         self.base_url = ""
 
-    def start(self, host="127.0.0.1", port=0):
+    def start(self, host="0.0.0.0", port=0):
         handler = self._build_handler()
+        # 说明: 个别 Windows 环境下（安全/过滤驱动）会黑洞「绑定到 127.0.0.1 的监听」的
+        # 入站连接（连接超时而非拒绝）；绑定 0.0.0.0 后经 127.0.0.1 访问不受影响，
+        # 因此 mock 默认绑定任意地址、URL 固定用 127.0.0.1 访问。
         self._server = _NoReuseHTTPServer((host, port), handler)
         thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         thread.start()
-        self.base_url = "http://{0}:{1}".format(
-            self._server.server_address[0], self._server.server_address[1]
-        )
+        self.base_url = "http://127.0.0.1:{0}".format(self._server.server_address[1])
         return self.base_url
 
     def stop(self):
@@ -617,14 +620,15 @@ class WebhookCaptureMock(object):
         self._server = None
         self.base_url = ""
 
-    def start(self, host="127.0.0.1", port=0):
+    def start(self, host="0.0.0.0", port=0):
         handler = self._build_handler()
+        # 说明: 个别 Windows 环境下（安全/过滤驱动）会黑洞「绑定到 127.0.0.1 的监听」的
+        # 入站连接（连接超时而非拒绝）；绑定 0.0.0.0 后经 127.0.0.1 访问不受影响，
+        # 因此 mock 默认绑定任意地址、URL 固定用 127.0.0.1 访问。
         self._server = _NoReuseHTTPServer((host, port), handler)
         thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         thread.start()
-        self.base_url = "http://{0}:{1}".format(
-            self._server.server_address[0], self._server.server_address[1]
-        )
+        self.base_url = "http://127.0.0.1:{0}".format(self._server.server_address[1])
         return self.base_url
 
     def stop(self):

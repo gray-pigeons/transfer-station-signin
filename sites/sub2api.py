@@ -45,7 +45,15 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import time
+
+# 支持直接运行本文件（如青龙 task <repo>/sites/sub2api.py）：
+# 先把项目根目录补进 sys.path，保证包内导入可用
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from sites.base import BaseSite, SiteError
 
@@ -475,3 +483,11 @@ class Sub2ApiSite(BaseSite):
             return "${0:.2f}".format(float(value))
         except (TypeError, ValueError):
             return "{0}".format(value)
+
+
+if __name__ == "__main__" and __package__ in (None, ""):
+    # 被直接运行（如青龙 task <repo>/sites/sub2api.py）时的入口：
+    # 复用 main.py 完整流程只执行 sub2api 站点
+    from sites import _standalone
+
+    sys.exit(_standalone.run_standalone(Sub2ApiSite.site_type))

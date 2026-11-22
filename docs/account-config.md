@@ -137,6 +137,8 @@
 
 > 环境变量名可以自定义：`token_env` 填什么名字就读什么变量，`TELEAGENT_TOKEN` 只是约定。
 
+**极简模式（不写任何配置）**：青龙里如果只建了 `TELEAGENT_TOKEN` 环境变量、没有配 `TSS_CONFIG_JSON` / `TSS_CONFIG` / 也没有 `config.json`，直接运行 `sites/teleagent.py`（任务命令 `task <仓库目录>/sites/teleagent.py`）时会自动构造最小配置运行，行为与独立脚本版一致（通知走 panel_first）；`TELEAGENT_API_BASE` 环境变量可选覆盖接口地址（一般不需要）。适配器文件（`sites/sub2api.py`、`sites/newapi.py` 同理）都支持被直接运行，会复用 main.py 完整流程只执行对应类型的站点。
+
 ## accounts 与 token_env 并存
 
 两种来源可以**同时使用**，规则：
@@ -181,6 +183,7 @@
 ## 常见问题
 
 - **「登录失败: 未配置 refresh_token / access_token；未配置 email / password」**：sub2api 账号任何凭证都没填。
+- **`ModuleNotFoundError: No module named 'sites'`**：任务命令指到了 `sites/` 下的适配器文件且代码为旧版本；更新到最新代码即可直接运行，推荐入口仍是 `main.py`。
 - **「登录失败: 站点开启了人机验证…」**：该站开了 Turnstile 等验证码，密码登录不可用，换 token 模式。
 - **teleagent「X-Token 无效或已过期」**：正常过期，网页重抓 x-token 更新（配 token_env 就更新环境变量）。
 - **sub2api「REFRESH_TOKEN_INVALID」**：refresh_token 已失效（被另一处运行轮换掉 / 过期 / state.json 被删），

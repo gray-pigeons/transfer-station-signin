@@ -87,8 +87,9 @@ GitHub 建 Fine-grained Token（仅本仓库、Contents 只读）
 | `Repository not found` | 仓库名/用户名拼错；或 token 没授权这个仓库 | 核对链接与用户名；确认 token 的 Repository access 包含本仓库 |
 | `could not read Username` | 私有仓库但没配认证（选了公开仓库类型） | 订阅编辑里把仓库类型改「私有仓库」、补用户名+Token |
 | 长时间无输出/超时 | 服务器连不上 GitHub（大陆常见） | 见备选方案：配代理或改用镜像 |
-| 拉取成功但没有任务 | 未勾自动创建任务 | 手动新建，命令 `task transfer-station-signin/main.py` |
+| 拉取成功但没有任务 | 未勾自动创建任务 | 手动新建，命令 `task <仓库目录>/main.py` |
 | 手动点任务运行报 `ModuleNotFoundError: requests` | 未装依赖 | 面板「依赖管理」→ Python3 → 新建 `requests` |
+| `ModuleNotFoundError: No module named 'sites'` | 任务命令指到了 `sites/` 下适配器文件且代码为旧版本（适配器原本只能被 main.py 导入） | 更新代码（订阅重新拉取）后即支持直接运行 `task <仓库目录>/sites/teleagent.py`（teleagent 还支持只配 `TELEAGENT_TOKEN` 的极简模式）；推荐入口仍是 `main.py` |
 
 ## 备选方案
 

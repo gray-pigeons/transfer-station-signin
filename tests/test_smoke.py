@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -392,6 +393,105 @@ def test_teleagent_token_env():
         mock.stop()
 
 
+def _clean_child_env():
+    """构造子进程环境：去掉配置类变量，强制 UTF-8 输出。"""
+    env = dict(os.environ)
+    env.pop("TSS_CONFIG_JSON", None)
+    env.pop("TSS_CONFIG", None)
+    env.pop("TSS_LOG", None)
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def test_standalone_teleagent_run():
+    """直接运行 sites/teleagent.py（模拟青龙把任务指到适配器文件）也能完成签到。"""
+    mock = TeleAgentMock()
+    api_base = mock.start()
+    try:
+        env = _clean_child_env()
+        env["TSS_STATE"] = fresh_state_dir()
+        env["TSS_CONFIG_JSON"] = json.dumps(
+            {
+                "sites": [
+                    {
+                        "type": "teleagent",
+                        "name": "Mock TeleAgent",
+                        "api_base": api_base,
+                        "token_env": "TSS_STANDALONE_TOKEN",
+                        "accounts": [],
+                        "verify_delays": [0.05, 0.1],
+                    }
+                ],
+                "request": {"timeout": 10, "retries": 1},
+            }
+        )
+        env["TSS_STANDALONE_TOKEN"] = "主号#{0}".format(mock.token)
+        script = os.path.join(ROOT, "sites", "teleagent.py")
+        proc = subprocess.run(
+            [sys.executable, script],
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90,
+            cwd=ROOT,
+        )
+        assert proc.returncode == 0, "stdout={0} stderr={1}".format(
+            proc.stdout, proc.stderr
+        )
+        assert "签到成功" in proc.stdout, proc.stdout + proc.stderr
+        assert "本次 +5 积分" in proc.stdout, proc.stdout
+        return "独立运行 sites/teleagent.py OK"
+    finally:
+        mock.stop()
+
+
+def test_standalone_sub2api_run():
+    """直接运行 sites/sub2api.py 同样可用（复用 main.py 流程只跑该类型）。"""
+    mock = Sub2ApiMock()
+    base_url = mock.start()
+    try:
+        env = _clean_child_env()
+        env["TSS_STATE"] = fresh_state_dir()
+        env["TSS_CONFIG_JSON"] = json.dumps(
+            make_config(base_url, {"email": mock.email, "password": mock.password})
+        )
+        script = os.path.join(ROOT, "sites", "sub2api.py")
+        proc = subprocess.run(
+            [sys.executable, script],
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90,
+            cwd=ROOT,
+        )
+        assert proc.returncode == 0, "stdout={0} stderr={1}".format(
+            proc.stdout, proc.stderr
+        )
+        assert "签到成功" in proc.stdout, proc.stdout + proc.stderr
+        return "独立运行 sites/sub2api.py OK"
+    finally:
+        mock.stop()
+
+
+def test_minimal_config_builder():
+    """极简模式配置构造：None 值不写入、通知默认 panel_first。"""
+    from sites import _standalone
+
+    cfg = _standalone.build_minimal_config(
+        "teleagent", "TELEAGENT_TOKEN", {"api_base": None}
+    )
+    site = cfg["sites"][0]
+    assert site["type"] == "teleagent" and site["token_env"] == "TELEAGENT_TOKEN"
+    assert "api_base" not in site, "None 值不应写入: {0}".format(site)
+    assert cfg["notify"]["mode"] == "panel_first", cfg
+
+    cfg2 = _standalone.build_minimal_config(
+        "teleagent", "TELEAGENT_TOKEN", {"api_base": "http://mock.local"}
+    )
+    assert cfg2["sites"][0]["api_base"] == "http://mock.local"
+    return "极简模式配置构造 OK"
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -408,6 +508,9 @@ def main():
         ("通知面板优先回退", test_notify_panel_first_fallback),
         ("专属余额推送", test_sub2api_dedicated_balance),
         ("环境变量账号源", test_teleagent_token_env),
+        ("独立运行 teleagent.py", test_standalone_teleagent_run),
+        ("独立运行 sub2api.py", test_standalone_sub2api_run),
+        ("极简模式配置构造", test_minimal_config_builder),
     ]
     failures = []
     for name, func in cases:

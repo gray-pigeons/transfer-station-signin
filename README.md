@@ -111,7 +111,11 @@ python3 main.py
    - 要点：GitHub 建 Fine-grained 只读 Token → 订阅管理创建订阅（仓库类型=**私有仓库**、拉取方式=**用户名密码/Token**、链接不嵌 token）→ 运行订阅验证。
 3. **创建定时任务**：
    - 若订阅时启用了「自动创建任务」，脚本头部的 cron 注释（默认每天 08:30）会被识别自动建任务；
-   - 也可手动新建：命令 `task transfer-station-signin/main.py`，定时规则如 `30 8 * * *`。
+   - 也可手动新建：命令 `task <仓库目录>/main.py`，定时规则如 `30 8 * * *`；
+   - 任务也可以单独指向某个适配器文件（如 `task <仓库目录>/sites/teleagent.py` 只跑 TeleAgent 站点）：适配器文件被直接运行时会复用 main.py 完整流程只执行该类型站点，命令行参数透传（如末尾加 `--dry-run`）；
+   - teleagent 还支持「极简模式」：**不配置 TSS_CONFIG_JSON、只建 `TELEAGENT_TOKEN` 环境变量**也能直接运行（自动构造最小配置，通知走 panel_first）。
+   ⚠️ 同一账号别同时建 main.py 和 sites/teleagent.py 两个任务（会跑两遍，签到幂等无害但通知会收两份）。
+   > 订阅拉取后的实际目录名是 `<用户名>_<仓库名>_main`（如 `gray-pigeons_transfer-station-signin_main`），命令里的路径以此为准。
 4. **配置账号**（二选一）：
    - **推荐**：面板「环境变量」新建 `TSS_CONFIG_JSON`，值为完整配置 JSON（与 `config.json` 内容一致，一行即可）；
    - 或把 `config.json` 放到脚本项目目录 `/ql/data/scripts/transfer-station-signin/`（该文件已被 gitignore，git pull 不会动它）；
@@ -188,6 +192,7 @@ transfer-station-signin/
 
 ## 常见问题
 
+- **`ModuleNotFoundError: No module named 'sites'`**：任务命令指到了 `sites/` 下的适配器文件，而代码是旧版本（适配器原本只能被 main.py 导入）。**请更新到最新代码（订阅重新拉取）**——现版本适配器文件可直接运行；推荐任务仍用 `main.py` 一次跑全部站点。
 - **登录失败: 站点开启了人机验证…**：站点开了 Turnstile/腾讯验证码，账号密码模式不可用，改配置 `refresh_token`（见上文）。
 - **`TOKEN_EXPIRED` / 401**：access_token 过期属正常（脚本会先尝试自动续期）；若 refresh token 也失效（`REFRESH_TOKEN_INVALID`），重新抓一次（浏览器登录 → F12 → Local Storage → `refresh_token`）。
 - **`turnstile verification failed`**：说明站点开启了验证码且你配置的是密码模式，同上处理。
