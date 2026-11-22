@@ -97,8 +97,39 @@ def _run_maybe_coroutine(result):
             return
 
 
+# 青龙 notify.py 内部发 HTTP（requests）通常不带超时，海外/网络黑洞环境可能
+# 永久挂起（任务卡在通知一步）。这里用独立线程 + result(timeout) 给整个调用
+# 加保护：超时即放弃面板渠道（由调度层回退自定义渠道），任务流程不被挂死。
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+from concurrent.futures import TimeoutError as _FutureTimeout  # noqa: E402
+
+_NOTIFY_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tss-notify")
+
+DEFAULT_PANEL_TIMEOUT = 30.0
+
+
+def _panel_timeout():
+    """面板通知调用超时（秒），环境变量 TSS_NOTIFY_TIMEOUT 可调。"""
+    raw = str(os.environ.get("TSS_NOTIFY_TIMEOUT") or "").strip()
+    try:
+        return float(raw) if raw else DEFAULT_PANEL_TIMEOUT
+    except ValueError:
+        return DEFAULT_PANEL_TIMEOUT
+
+
+def _invoke_notify(fn, title, content):
+    """在 worker 线程里调用 notify 函数（协程返回值就地执行）。"""
+    result = fn(title, content)
+    _run_maybe_coroutine(result)
+
+
 def send(title, content):
-    """调用青龙面板通知，返回 (是否成功, 详情)。"""
+    """调用青龙面板通知，返回 (是否成功, 详情)。
+
+    ⚠️ 带超时保护：青龙 notify.py 的发送请求普遍无超时，网络黑洞时会挂死任务，
+    因此整个调用限制在 ``TSS_NOTIFY_TIMEOUT`` 秒（默认 30）内完成；超时按失败
+    返回，调度层会按 panel_first 策略回退企业微信 webhook。
+    """
     module = _load_qinglong_notify()
     if module is None:
         return False, "未找到青龙 notify 模块（非青龙环境或路径异常）"
@@ -113,21 +144,23 @@ def send(title, content):
         )
 
     send_notify = getattr(module, "sendNotify", None)
-    if callable(send_notify):
-        try:
-            _run_maybe_coroutine(send_notify(title, content))
-            return True, "已调用青龙 sendNotify"
-        except TypeError as exc:
-            logger.warning("[通知] sendNotify 签名不兼容，尝试 send(): %s", exc)
-        except Exception as exc:  # noqa: BLE001
-            return False, "sendNotify 调用失败: {0}".format(exc)
+    if not callable(send_notify):
+        send_notify = getattr(module, "send", None)
+    if not callable(send_notify):
+        return False, "青龙 notify 模块缺少 sendNotify/send 函数"
 
-    fallback = getattr(module, "send", None)
-    if callable(fallback):
-        try:
-            _run_maybe_coroutine(fallback(title, content))
-            return True, "已调用青龙 send()"
-        except Exception as exc:  # noqa: BLE001
-            return False, "send() 调用失败: {0}".format(exc)
-
-    return False, "青龙 notify 模块缺少 sendNotify/send 函数"
+    timeout = _panel_timeout()
+    future = _NOTIFY_POOL.submit(_invoke_notify, send_notify, title, content)
+    try:
+        future.result(timeout=timeout)
+        return True, "已调用青龙面板通知"
+    except _FutureTimeout:
+        logger.warning(
+            "[通知] 青龙面板通知超过 %.0f 秒未返回（notify.py 发送无超时，"
+            "疑似网络黑洞），放弃面板渠道继续后续流程；后台线程随进程退出。"
+            "可用环境变量 TSS_NOTIFY_TIMEOUT 调整",
+            timeout,
+        )
+        return False, "面板通知超时({0:.0f}s)".format(timeout)
+    except Exception as exc:  # noqa: BLE001
+        return False, "面板通知调用失败: {0}".format(exc)

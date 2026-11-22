@@ -66,3 +66,14 @@ def run_standalone(site_type, env_token=None, site_extra=None):
 
     logger.info("独立运行模式：复用 main.py 流程，只执行 type=%s 的站点", site_type)
     return entry.main(["--site", site_type] + sys.argv[1:])
+
+
+if __name__ == "__main__":
+    # 本模块是内部辅助文件，没有独立任务语义。部分青龙版本开启「自动创建
+    # 任务」时会把仓库里新增的 py 一律注册成定时任务（不管内容），误注册到
+    # 本文件也只会打印提示并正常退出，无任何副作用。
+    print(
+        "[tss] sites/_standalone.py 是内部辅助模块，不作为任务入口。"
+        "请运行 main.py（全部站点）或 main.py --site <type>（单类型）。",
+        flush=True,
+    )

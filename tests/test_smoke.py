@@ -547,6 +547,73 @@ def test_qinglong_notify_variants():
     return "青龙通知 async/sync 两形态调用 OK"
 
 
+def test_notify_timeout_fallback():
+    """面板通知挂死（notify.py 无超时网络黑洞）时：限时放弃并回退企业微信。"""
+    import time as _time
+
+    from notifier import qinglong as ql_module
+
+    directory = tempfile.mkdtemp(prefix="tss_ql_hang_")
+    notify_path = os.path.join(directory, "notify.py")
+    # 模拟挂死的青龙 notify.py：send 里 sleep 6 秒（超过测试设置的超时 1 秒）
+    with open(notify_path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "import time\n\n"
+            "def sendNotify(title, content, env=None):\n"
+            "    time.sleep(6)\n"
+        )
+    old_path = os.environ.get("TSS_QINGLONG_NOTIFY_PATH")
+    old_timeout = os.environ.get("TSS_NOTIFY_TIMEOUT")
+    hook = WebhookCaptureMock()
+    hook_url = hook.start()
+    try:
+        os.environ["TSS_QINGLONG_NOTIFY_PATH"] = notify_path
+        os.environ["TSS_NOTIFY_TIMEOUT"] = "1"
+        cfg = {"notify": {"mode": "panel_first", "wecom_webhooks": [hook_url]}}
+        started = _time.time()
+        results = send_all(cfg, "挂死测试标题", "挂死测试内容")
+        elapsed = _time.time() - started
+        ok_channels = [ch for ch, ok, _ in results if ok]
+        # 面板超时失败（不计入 ok），回退企业微信成功
+        assert ok_channels and ok_channels[0].startswith("企业微信"), results
+        assert not any(ok for ch, ok, _ in results if "青龙" in ch), results
+        assert len(hook.requests) == 1, hook.requests
+        assert elapsed < 5, "不应被挂死的面板通知阻塞: {0:.1f}s".format(elapsed)
+        # 恢复池子供后续用例（worker 线程 sleep 6s 后自然释放）
+        return "面板通知超时保护+回退 OK（{0:.1f}s 内完成）".format(elapsed)
+    finally:
+        if old_path is None:
+            os.environ.pop("TSS_QINGLONG_NOTIFY_PATH", None)
+        else:
+            os.environ["TSS_QINGLONG_NOTIFY_PATH"] = old_path
+        if old_timeout is None:
+            os.environ.pop("TSS_NOTIFY_TIMEOUT", None)
+        else:
+            os.environ["TSS_NOTIFY_TIMEOUT"] = old_timeout
+        hook.stop()
+
+
+def test_standalone_helper_guard():
+    """_standalone.py 是内部辅助模块：直接运行应无害退出（退出码 0）。"""
+    env = _clean_child_env()
+    env.pop("TSS_CONFIG_JSON", None)
+    env.pop("TSS_CONFIG", None)
+    script = os.path.join(ROOT, "sites", "_standalone.py")
+    proc = subprocess.run(
+        [sys.executable, script],
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        cwd=ROOT,
+    )
+    assert proc.returncode == 0, "stdout={0} stderr={1}".format(
+        proc.stdout, proc.stderr
+    )
+    assert "内部辅助模块" in proc.stdout, proc.stdout
+    return "_standalone.py 误注册运行无害退出 OK"
+
+
 def main():
     cases = [
         ("密码模式全流程", test_password_flow),
@@ -567,6 +634,8 @@ def main():
         ("独立运行 sub2api.py", test_standalone_sub2api_run),
         ("极简模式配置构造", test_minimal_config_builder),
         ("青龙通知两形态", test_qinglong_notify_variants),
+        ("面板通知超时回退", test_notify_timeout_fallback),
+        ("辅助模块误注册防护", test_standalone_helper_guard),
     ]
     failures = []
     for name, func in cases:

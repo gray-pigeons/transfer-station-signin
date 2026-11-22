@@ -102,6 +102,8 @@ python3 main.py
 | `TSS_CONFIG` | 配置文件路径 |
 | `TSS_STATE` | token 状态文件路径（默认脚本目录 `state.json`） |
 | `TSS_LOG` | 日志级别（默认 INFO，调试用 DEBUG） |
+| `TSS_NOTIFY_TIMEOUT` | 青龙面板通知调用的超时秒数（默认 30；青龙 notify.py 发送无超时保护，网络黑洞时会挂死任务，超时后自动放弃面板渠道并按回退策略走企业微信） |
+| `TSS_QINGLONG_NOTIFY_PATH` | 显式指定青龙 notify.py 路径（非标准安装位置时用） |
 | `TELEAGENT_TOKEN` | teleagent 站点可用 `token_env` 指向本变量，多账号换行/`&`/`,`分隔，支持 `备注#token` 格式（也可直接粘整串 cookie），详见上文 teleagent 示例 |
 
 ## 青龙面板部署
@@ -191,6 +193,8 @@ transfer-station-signin/
 
 ## 常见问题
 
+- **任务跑完卡住不动（停在「[通知] 检测到青龙通知渠道变量」之后）**：青龙 notify.py 发送请求无超时，服务器到企业微信接口网络黑洞时永久挂起。现版本已带超时保护（默认 30s，`TSS_NOTIFY_TIMEOUT` 可调），超时自动放弃并回退企业微信 webhook，任务不会再被挂死；被卡住的旧任务在面板点「停止」即可。
+- **拉取仓库时自动冒出新任务（如 `_standalone.py -> 添加成功`）**：青龙订阅「自动创建任务」开关对新增 py 文件一律注册（不看内容）。处理：订阅编辑里**关掉该开关**，并到「定时任务」删掉多余任务只留 main.py 的；误注册执行 `_standalone.py` 无害（打印提示即退出）。
 - **任务该注册几个脚本？**：只需要**一个入口任务**——`main.py`。青龙会把仓库里所有识别到的脚本建成任务时（系统通知「xxx.py -> 添加成功」），删掉多余任务只留 main.py 的；或关掉订阅的「自动创建任务」手动建。main.py 与 sites/*.py 任务并存会导致同一账号跑两遍。
 - **签到执行了两遍（main.py 跑了 teleagent，sites/teleagent.py 又跑一遍）**：两个独立定时任务各自触发所致。删掉其中一个任务（建议删 sites/teleagent.py 的，留 main.py 跑全部站点）。
 - **任务跑完没收到推送**：看任务日志里 `[通知]` 开头的行——①`检测到青龙通知渠道变量: QYWX_KEY...`说明面板渠道已注入，继续看调用是否成功；②`未找到青龙 notify 模块`说明 notify.py 位置异常（可用环境变量 `TSS_QINGLONG_NOTIFY_PATH` 指定路径）；③`本轮未通过任何渠道推送`且你确实没配面板渠道，则配 `notify.wecom_webhooks` 或在青龙「系统设置→通知设置」里配好渠道。
