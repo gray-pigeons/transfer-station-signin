@@ -82,9 +82,10 @@ python3 main.py
 | | `blind_box` |  | sub2api：自动开盲盒（默认 false） |
 | | `api_base` / `app_version` / `verify_delays` |  | teleagent：接口前缀 / 客户端版本号 / 领取后复核等待秒数（默认 0.8/1.8/3.0） |
 | | `dedicated_balance` |  | sub2api（星驰）：`true` 时推送主余额+专属余额及分组明细（主 $X · 专属 $Y），默认 false |
+| | `captcha_retries` / `quota_per_unit` |  | sheapi：验证码识别失败重试次数（默认 3）/ quota→美元换算基数（默认 500000） |
 | | `token_env` |  | 账号从环境变量读取（如 teleagent 填 `TELEAGENT_TOKEN`，详见「环境变量」节），可与 accounts 并存自动去重 |
 | | `*_path` |  | 接口路径覆盖（站点改版时无需改代码，如 `checkin_path`、`login_path`） |
-| `sites[].accounts[]` | `email` / `username` | ✅* | 账号（sub2api 用 email；newapi 用 username） |
+| `sites[].accounts[]` | `email` / `username` | ✅* | 账号（sub2api 用 email；newapi / sheapi 用 username） |
 | | `password` | ✅* | 密码（无验证码站点可用） |
 | | `refresh_token` | ✅* | sub2api 推荐，见上文「获取 Token」 |
 | | `access_token` | ✅* | sub2api 备用 |
@@ -108,6 +109,8 @@ python3 main.py
 | `TSS_NOTIFY_TIMEOUT` | 青龙面板通知调用的超时秒数（默认 30；青龙 notify.py 发送无超时保护，网络黑洞时会挂死任务，超时后自动放弃面板渠道并按回退策略走企业微信） |
 | `TSS_QINGLONG_NOTIFY_PATH` | 显式指定青龙 notify.py 路径（非标准安装位置时用） |
 | `TELEAGENT_TOKEN` | teleagent 站点可用 `token_env` 指向本变量，多账号换行/`&`/`,`分隔，支持 `备注#token` 格式（也可直接粘整串 cookie），详见上文 teleagent 示例 |
+
+> 依赖说明：`requests` 为全项目必需；sheapi 站点额外需要 `ddddocr`（图形验证码 OCR，含 onnxruntime 约 50MB）；本地安装 `pip3 install -r requirements.txt`，青龙面板在「依赖管理 → Python3」添加。
 
 ## 青龙面板部署
 

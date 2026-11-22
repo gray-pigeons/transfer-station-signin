@@ -33,6 +33,18 @@
       "name": "TeleAgent 星辰（积分福利社）",
       "token_env": "TELEAGENT_TOKEN",
       "accounts": []
+    },
+    {
+      "type": "sheapi",
+      "name": "SheApi",
+      "accounts": [
+        {
+          "username": "your-username",
+          "password": "your-password"
+        }
+      ],
+      "captcha_retries": 3,
+      "quota_per_unit": 500000
     }
   ],
   "notify": {
