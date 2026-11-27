@@ -215,6 +215,7 @@ transfer-station-signin/
 - **通知没收到**：默认 `panel_first`——检查青龙「通知设置」是否配了渠道；没配则自动回退企业微信 webhook（需配置 `wecom_webhooks`）；日志里会打印每轮的策略判定。
 - **sheapi「验证码 N 次识别未成功」**：该站登录/签到强制图形验证码，OCR 自动识别偶发失败属正常，重跑一次即可（默认重试 3 次；可在站点配置 `captcha_retries` 调大）。
 - **`ModuleNotFoundError: ddddocr`**：用了 sheapi 站点但未装 OCR 依赖：`pip3 install ddddocr`（青龙：依赖管理 → Python3 → 添加）。
+- **青龙装 ddddocr 报 `ResolutionImpossible ... onnxruntime`**：青龙是 Alpine（musl）镜像，onnxruntime 只有 glibc 版，musl 环境无解（安装日志 wheel 名带 `musllinux` 即可确认）。解法：换 `whyour/qinglong:debian` 镜像（`/ql/data` 卷不受影响，任务/订阅/环境变量全保留），或 sheapi 单独留在本地跑、青龙只跑其余站点。详见 [青龙文档专门章节](docs/qinglong-private-repo.md)。
 - **限流**：登录接口一般限 20 次/分钟，本脚本每日 1~2 次调用，正常使用不会触发。
 - **多账号**：一个站点 `accounts` 数组里放多个对象即可，通知会汇总所有账号。
 

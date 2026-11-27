@@ -89,7 +89,33 @@ GitHub 建 Fine-grained Token（仅本仓库、Contents 只读）
 | 拉取成功但没有任务 | 未勾自动创建任务 | 手动新建，命令 `task <仓库目录>/main.py` |
 | 手动点任务运行报 `ModuleNotFoundError: requests` | 未装依赖 | 面板「依赖管理」→ Python3 → 新建 `requests` |
 | 运行报 `ModuleNotFoundError: ddddocr`（用了 sheapi 站点时） | 未装 OCR 依赖 | 面板「依赖管理」→ Python3 → 新建 `ddddocr`（含 onnxruntime 约 50MB，安装慢属正常；只用 sub2api/newapi/teleagent 时不需要） |
+| 装 ddddocr 报 `ResolutionImpossible ... onnxruntime` | 青龙容器是 **Alpine**（musl libc）镜像，而 onnxruntime 只发布 glibc（manylinux）wheel，musl 环境永远装不上（看日志 wheel 名带 `musllinux` 即可确认） | 见下方「Alpine 容器装不了 ddddocr」 |
 | `ModuleNotFoundError: No module named 'sites'` | 任务命令指到了 `sites/` 下适配器文件且代码为旧版本（适配器原本只能被 main.py 导入） | 更新代码（订阅重新拉取）后即支持直接运行 `task <仓库目录>/sites/teleagent.py`（teleagent 还支持只配 `TELEAGENT_TOKEN` 的极简模式）；推荐入口仍是 `main.py` |
+
+## Alpine 容器装不了 ddddocr（onnxruntime 无 musl 版）
+
+青龙默认镜像是 Alpine（musl libc），而 onnxruntime 官方只发 glibc（manylinux）wheel——
+`pip3 install ddddocr` 会报 `ResolutionImpossible`，且**换 ddddocr 版本无意义**。
+判断：安装日志里 wheel 文件名带 `musllinux` 即是此问题。
+
+三种解法（按推荐排序）：
+
+1. **换 Debian 版青龙镜像（推荐，一次到位）**：数据都在 `/ql/data` 卷里，换镜像不影响任务/订阅/环境变量。
+   ```bash
+   docker pull whyour/qinglong:debian
+   docker stop qinglong && docker rm qinglong
+   # 用与原先相同的卷挂载与端口重建（举例）：
+   docker run -dit \
+     -v <你原来的ql数据目录>:/ql/data \
+     -p 5700:5700 --name qinglong --restart unless-stopped \
+     whyour/qinglong:debian
+   ```
+   起来后重新「依赖管理」装 `requests` + `ddddocr`（glibc 环境直接装成功）。
+2. **sheapi 单独留在任意一台 glibc/Windows 机器本地跑**：
+   `python3 main.py --site sheapi`（配合 `TSS_STATE` 指定独立 state 文件，不碰其它站点的 token 链），
+   挂个系统计划任务每天执行；青龙继续跑 sub2api/newapi/teleagent（它们只需 requests）。
+3. **Alpine 上用 tesseract 替代 OCR**：`apk add tesseract-ocr` 后改造适配器（识别率一般不如 ddddocr，
+   不推荐，除非换镜像完全不可行）。
 
 ## 备选方案
 
