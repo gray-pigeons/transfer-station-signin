@@ -11,6 +11,7 @@ AI 公益站 / 中转站**自动登录与每日签到**脚本（Python 3，支�
 | --- | --- | --- | --- |
 | `sub2api` | sub2api 系（含各公益站定制分支） | ✅ 已验证 | **星驰API公益站**（api.xingchiapi.com）即此家族，已逐一核对接口并实测 |
 | `newapi` | new-api / Veloera / one-api 系 | 🧪 实验性 | 该家族站点众多，首次使用请先 `--dry-run` 验证 |
+| `openminds` | OpenMinds 公益站（openminds.one） | ✅ 已验证 | 基于 sub2api 平台，认证体系一致；签到为站长自定义「每日补满额度」接口（`/claim/api/`），响应为裸 JSON |
 | `teleagent` | TeleAgent 星辰超级智能体 | ✅ | 积分福利社「每日领取」；X-Token 鉴权；领取静默幂等，靠前后状态复核确认，无证据不报成功 |
 | `sheapi` | SheApi（new-api 自定义前端分叉） | ✅ 已验证 | 账号密码+图形验证码 OCR 自动登录/签到；refresh cookie 30 天免登录；需装 `ddddocr` |
 
@@ -74,7 +75,7 @@ python3 main.py
 
 | 位置 | 字段 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` / `teleagent` / `sheapi` |
+| `sites[]` | `type` | ✅ | 站点适配器类型：`sub2api` / `newapi` / `openminds` / `teleagent` / `sheapi` |
 | | `name` |  | 显示名称（默认取 type） |
 | | `base_url` | ✅ | 站点根地址，如 `https://api.xingchiapi.com`（teleagent 固定为官方域名即可） |
 | | `enabled` |  | `false` 时跳过该站点 |
@@ -183,6 +184,7 @@ transfer-station-signin/
 ├── sites/
 │   ├── base.py              # 站点适配器基类（模板流程）
 │   ├── sub2api.py           # sub2api 系（星驰API公益站等）
+│   ├── openminds.py          # OpenMinds 公益站（sub2api 认证 + 自定义签到接口）
 │   ├── newapi.py            # new-api / Veloera 系（实验性）
 │   ├── teleagent.py         # TeleAgent 星辰积分福利社
 │   └── sheapi.py            # SheApi（图形验证码 OCR 自动登录签到）

@@ -45,6 +45,17 @@
       ],
       "captcha_retries": 3,
       "quota_per_unit": 500000
+    },
+    {
+      "type": "openminds",
+      "name": "OpenMinds 公益站",
+      "base_url": "https://openminds.one",
+      "accounts": [
+        {
+          "email": "your-email@example.com",
+          "refresh_token": "（推荐）浏览器登录后抓取，见 README「获取 Token」一节"
+        }
+      ]
     }
   ],
   "notify": {

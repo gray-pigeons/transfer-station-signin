@@ -1002,3 +1002,205 @@ class SheApiMock(object):
                     self._send(404, {"success": False, "message": "not found"})
 
         return Handler
+
+
+class OpenMindsMock(object):
+    """OpenMinds 公益站最小模拟站点。
+
+    - 认证接口与 sub2api 标准一致（/api/v1/auth/login、/api/v1/auth/refresh、
+      /api/v1/user/profile），refresh_token 轮换语义同 Sub2ApiMock；
+    - 签到接口为站长自定义（/claim/api/status、/claim/api/daily），
+      响应为裸 JSON（非 {code,data} 包装），与真实站点一致；
+    - 领取后余额真实入账，供「签到前后余额对比」展示验证。
+    """
+
+    def __init__(self):
+        self.email = "openminds@example.com"
+        self.password = "om-pass-123456"
+        self.access_token = ""
+        self.refresh_token = "omrt-initial-refresh-token"
+        self.claimed = False
+        self.enabled = True
+        self.target_usd = 124.73
+        self.available = 124.73
+        self.daily_amount = 124.73
+        self.balance_value = 0.0
+        self._counter = 0
+        self._server = None
+        self.base_url = ""
+
+    def start(self, host="0.0.0.0", port=0):
+        handler = self._build_handler()
+        self._server = _NoReuseHTTPServer((host, port), handler)
+        thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        thread.start()
+        self.base_url = "http://127.0.0.1:{0}".format(self._server.server_address[1])
+        return self.base_url
+
+    def stop(self):
+        pass
+
+    def _rotate(self):
+        self._counter += 1
+        self.access_token = "mock-om-access-{0}".format(self._counter)
+        self.refresh_token = "mock-om-refresh-{0}".format(self._counter)
+
+    def _build_handler(self):
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _read_json(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    return json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    return {}
+
+            def _authed(self):
+                auth = self.headers.get("Authorization", "")
+                return bool(mock.access_token) and auth == "Bearer " + mock.access_token
+
+            def _unauthorized(self):
+                self._send(
+                    401,
+                    {"code": "UNAUTHORIZED", "message": "Authorization header is required"},
+                )
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/api/v1/settings/public":
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "site_name": "Mock OpenMinds",
+                                "turnstile_enabled": False,
+                                "tencent_captcha_enabled": False,
+                            },
+                        },
+                    )
+                elif path == "/api/v1/user/profile":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "code": 0,
+                            "message": "success",
+                            "data": {
+                                "id": 1,
+                                "email": mock.email,
+                                "balance": mock.balance_value,
+                            },
+                        },
+                    )
+                elif path == "/claim/api/status":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    self._send(
+                        200,
+                        {
+                            "target_usd": mock.target_usd,
+                            "available": 0.0 if mock.claimed else mock.available,
+                            "claimed_today": mock.claimed,
+                            "enabled": mock.enabled,
+                            "balance": mock.balance_value,
+                        },
+                    )
+                else:
+                    self._send(404, {"code": 404, "message": "404 page not found"})
+
+            def do_POST(self):
+                path = self.path.split("?")[0]
+                body = self._read_json()
+                if path == "/api/v1/auth/login":
+                    if (
+                        body.get("email") == mock.email
+                        and body.get("password") == mock.password
+                    ):
+                        mock._rotate()
+                        self._send(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "success",
+                                "data": {
+                                    "access_token": mock.access_token,
+                                    "refresh_token": mock.refresh_token,
+                                    "expires_in": 3600,
+                                    "token_type": "Bearer",
+                                },
+                            },
+                        )
+                    else:
+                        self._send(
+                            401,
+                            {
+                                "code": 401,
+                                "message": "邮箱或密码错误",
+                                "reason": "INVALID_CREDENTIALS",
+                            },
+                        )
+                elif path == "/api/v1/auth/refresh":
+                    if body.get("refresh_token") == mock.refresh_token:
+                        mock._rotate()
+                        self._send(
+                            200,
+                            {
+                                "code": 0,
+                                "message": "success",
+                                "data": {
+                                    "access_token": mock.access_token,
+                                    "refresh_token": mock.refresh_token,
+                                    "expires_in": 3600,
+                                    "token_type": "Bearer",
+                                },
+                            },
+                        )
+                    else:
+                        self._send(
+                            401,
+                            {
+                                "code": 401,
+                                "message": "invalid refresh token",
+                                "reason": "REFRESH_TOKEN_INVALID",
+                            },
+                        )
+                elif path == "/claim/api/daily":
+                    if not self._authed():
+                        self._unauthorized()
+                        return
+                    if mock.claimed:
+                        self._send(
+                            400,
+                            {"error": "今日已领取，请勿重复操作"},
+                        )
+                        return
+                    mock.claimed = True
+                    mock.balance_value += mock.daily_amount
+                    self._send(
+                        200,
+                        {"amount": mock.daily_amount},
+                    )
+                else:
+                    self._send(404, {"code": 404, "message": "404 page not found"})
+
+        return Handler

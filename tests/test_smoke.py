@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from tests.mock_server import (  # noqa: E402
     NewApiMock,
+    OpenMindsMock,
     SheApiMock,
     Sub2ApiMock,
     TeleAgentMock,
@@ -394,6 +395,78 @@ def test_teleagent_token_env():
         mock.stop()
 
 
+def make_openminds_config(base_url, account, site_extra=None):
+    site = {
+        "type": "openminds",
+        "name": "Mock OpenMinds",
+        "base_url": base_url,
+        "accounts": [account],
+    }
+    site.update(site_extra or {})
+    return {"sites": [site], "request": {"timeout": 10, "retries": 1}}
+
+
+def test_openminds_flow():
+    """openminds 全流程：密码登录→自定义签到接口→余额；第二次运行「今日已领取」。"""
+    mock = OpenMindsMock()
+    base_url = mock.start()
+    try:
+        state_path = fresh_state_dir()
+        cfg = make_openminds_config(
+            base_url, {"email": mock.email, "password": mock.password}
+        )
+        results = run(cfg, state_path=state_path)
+        result = results[0]
+        assert result.ok, "openminds 首次执行应成功: {0}".format(result.message)
+        assert "领取成功" in result.message, result.message
+        assert result.reward == "${0:.2f}".format(mock.daily_amount), (
+            "奖励金额应被解析: {0}".format(result.reward)
+        )
+        assert result.balance == ("${0:.2f} → ${1:.2f}").format(
+            0.0, mock.daily_amount
+        ), "余额应展示前后对比: {0}".format(result.balance)
+
+        # 第二次运行：今日已领取
+        results = run(cfg, state_path=state_path)
+        result = results[0]
+        assert result.ok and "今日已领取" in result.message, result.message
+        assert "每日额度" in result.message, result.message
+        return "openminds 全流程（自定义签到接口） OK"
+    finally:
+        mock.stop()
+
+
+def test_openminds_refresh_flow():
+    """openminds refresh_token 模式：自动续期且轮换后的 token 被持久化。"""
+    mock = OpenMindsMock()
+    base_url = mock.start()
+    try:
+        state_path = fresh_state_dir()
+        cfg = make_openminds_config(
+            base_url,
+            {"email": mock.email, "refresh_token": "omrt-initial-refresh-token"},
+        )
+        results = run(cfg, state_path=state_path)
+        assert results[0].ok, "refresh 模式首次执行应成功: {0}".format(
+            results[0].message
+        )
+
+        with open(state_path, "r", encoding="utf-8") as handle:
+            state = json.load(handle)
+        entry = list(state.values())[0]
+        assert entry["refresh_token"] == "mock-om-refresh-1", entry
+        assert entry["access_token"].startswith("mock-om-access-"), entry
+
+        # 第二次运行：直接复用 state 中轮换后的 refresh_token
+        results = run(cfg, state_path=state_path)
+        assert results[0].ok and "今日已领取" in results[0].message, (
+            results[0].message
+        )
+        return "openminds refresh_token 轮换与持久化 OK"
+    finally:
+        mock.stop()
+
+
 def _clean_child_env():
     """构造子进程环境：去掉配置类变量，强制 UTF-8 输出。"""
     env = dict(os.environ)
@@ -732,6 +805,8 @@ def main():
         ("sheapi 全流程", test_sheapi_flow),
         ("sheapi 验证码重试", test_sheapi_captcha_retry),
         ("sheapi 错误密码", test_sheapi_bad_password),
+        ("openminds 全流程", test_openminds_flow),
+        ("openminds refresh_token 模式", test_openminds_refresh_flow),
     ]
     failures = []
     for name, func in cases:

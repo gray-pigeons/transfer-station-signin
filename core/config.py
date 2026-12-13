@@ -104,7 +104,7 @@ def validate(cfg):
         site_type = str(site.get("type") or "").strip()
         if not site_type:
             issues.append(
-                "{0}: 缺少 type 字段（如 sub2api / newapi / teleagent / sheapi）".format(label)
+                "{0}: 缺少 type 字段（如 sub2api / newapi / openminds / teleagent / sheapi）".format(label)
             )
             continue
         token_env = str(site.get("token_env") or "").strip()
